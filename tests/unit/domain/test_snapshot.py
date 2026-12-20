@@ -25,6 +25,7 @@ from ami_next.domain.models.snapshot import (
     MarketSnapshot,
     compose_payload,
     derive_identity,
+    is_valid_contract_version,
 )
 
 
@@ -381,6 +382,16 @@ def test_rechaza_datetime_sin_zona() -> None:
 def test_rechaza_contract_version_invalida(version: str) -> None:
     with pytest.raises(SnapshotValidationError, match="contract_version"):
         make_snapshot(contract_version=version)
+
+
+@pytest.mark.parametrize("version", ["0.1.0", "1.20.3"])
+def test_is_valid_contract_version_acepta(version: str) -> None:
+    assert is_valid_contract_version(version) is True
+
+
+@pytest.mark.parametrize("version", ["1.0", "v1.0.0", "01.0.0", "", None, 1])
+def test_is_valid_contract_version_rechaza(version: Any) -> None:
+    assert is_valid_contract_version(version) is False
 
 
 def test_rechaza_symbol_con_minusculas() -> None:

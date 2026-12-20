@@ -26,6 +26,13 @@ from ami_next.domain.values.interval import Interval
 from ami_next.domain.values.symbol import Symbol
 
 _SEMVER_PATTERN = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+
+
+def is_valid_contract_version(value: Any) -> bool:
+    """Indica si value es un SemVer basico MAJOR.MINOR.PATCH sin prerelease."""
+    return type(value) is str and _SEMVER_PATTERN.fullmatch(value) is not None
+
+
 _IDENTITY_FIELDS = (
     "snapshot_id",
     "symbol",
@@ -181,7 +188,7 @@ class MarketSnapshot:
             )
 
         # 11. SemVer basico, sin prerelease.
-        if _SEMVER_PATTERN.fullmatch(self.contract_version) is None:
+        if not is_valid_contract_version(self.contract_version):
             raise SnapshotValidationError(
                 "contract_version: se exige SemVer MAJOR.MINOR.PATCH"
             )
