@@ -1,0 +1,20 @@
+# Artefactos prohibidos desde el primer commit (G-04, G-05)
+*.bak
+*.log
+*.sqlite3
+*.db
+.env
+_diag_*
+pytest-results*
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.coverage
+htmlcov/

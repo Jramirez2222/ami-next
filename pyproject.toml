@@ -1,0 +1,23 @@
+# AMI NEXT - F1 (esqueleto). [PROPUESTA] sujeta a DP-07 / R-034.
+# Sin dependencias de runtime en F1 (G-24).
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ami-next"
+version = "0.1.0"
+description = "AMI NEXT - nucleo de dominio, modelos inmutables y snapshots (F1)"
+requires-python = ">=3.11"
+dependencies = []
+
+# pytest es herramienta de desarrollo; su adopcion formal requiere decision (G-24).
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
