@@ -1,0 +1,378 @@
+"""Pruebas de SnapshotFactory (CMP-34, D-014)."""
+
+from __future__ import annotations
+
+import ast
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+import pytest
+
+from ami_next.domain.errors import (
+    CanonicalizationError,
+    ImmutabilityError,
+    SnapshotValidationError,
+)
+from ami_next.domain.models.candle import Candle
+from ami_next.domain.models.provenance import Provenance
+from ami_next.domain.models.quality import QualityReport
+from ami_next.domain.models.snapshot import MarketSnapshot
+from ami_next.domain.services import snapshot_factory
+from ami_next.domain.services.snapshot_factory import SnapshotFactory
+from ami_next.domain.values.interval import IntervalCatalog
+
+CATALOGO = IntervalCatalog(("1h", "1d"))
+
+
+def _t(hora: int, minuto: int = 0, segundo: int = 0, micro: int = 0) -> datetime:
+    return datetime(2026, 1, 1, hora, minuto, segundo, micro, tzinfo=timezone.utc)
+
+
+def _vela(
+    open_time: datetime,
+    close_time: datetime,
+    *,
+    available_at: datetime | None = None,
+    open_: str = "100",
+    high: str = "105",
+    low: str = "99",
+    close: str = "103.5",
+    volume: str = "10",
+    currency: str = "USD",
+    provider: str = "proveedor_prueba",
+    is_simulated: bool = False,
+) -> Candle:
+    return Candle(
+        open_time_utc=open_time,
+        close_time_utc=close_time,
+        available_at_utc=available_at if available_at is not None else close_time,
+        open=Decimal(open_),
+        high=Decimal(high),
+        low=Decimal(low),
+        close=Decimal(close),
+        volume=Decimal(volume),
+        currency=currency,
+        provider=provider,
+        is_simulated=is_simulated,
+    )
+
+
+def _barras() -> tuple[Candle, ...]:
+    return (
+        _vela(
+            _t(0),
+            _t(1),
+            open_="100",
+            high="105",
+            low="99",
+            close="103.5",
+            volume="10",
+        ),
+        _vela(
+            _t(1),
+            _t(2),
+            open_="103.5",
+            high="106",
+            low="102",
+            close="104",
+            volume="12",
+        ),
+    )
+
+
+def _factory() -> SnapshotFactory:
+    return SnapshotFactory(contract_version="0.1.0", interval_catalog=CATALOGO)
+
+
+def _build(**overrides: Any) -> MarketSnapshot:
+    return _factory().build(
+        symbol=overrides.get("symbol", "BTCUSDT"),
+        interval=overrides.get("interval", "1h"),
+        bars=overrides.get("bars", _barras()),
+        provider=overrides.get("provider", "proveedor_prueba"),
+        provenance=overrides.get(
+            "provenance", Provenance("observed", "proveedor_prueba")
+        ),
+        quality=overrides.get("quality", QualityReport("ok", 2, 5, False)),
+        as_of_utc=overrides.get("as_of_utc", _t(3)),
+        ingested_at_utc=overrides.get("ingested_at_utc", _t(2, 5)),
+        is_simulated=overrides.get("is_simulated", False),
+        metadata=overrides.get("metadata", None),
+    )
+
+
+# --- Construccion valida ---
+
+def test_construye_snapshot_valido() -> None:
+    snapshot = _build()
+
+    assert isinstance(snapshot, MarketSnapshot)
+    assert snapshot.symbol == "BTCUSDT"
+    assert snapshot.interval == "1h"
+    assert snapshot.contract_version == "0.1.0"
+    assert snapshot.bars == _barras()
+    assert type(snapshot.bars) is tuple
+    assert snapshot.snapshot_id.startswith("snap-")
+    assert type(snapshot.metadata) is MappingProxyType
+
+
+# --- Constructor ---
+
+@pytest.mark.parametrize("version", ["1.0", "v1.0.0", "01.0.0", ""])
+def test_constructor_rechaza_contract_version_invalida(version: str) -> None:
+    with pytest.raises(SnapshotValidationError, match="contract_version"):
+        SnapshotFactory(contract_version=version, interval_catalog=CATALOGO)
+
+
+@pytest.mark.parametrize("catalogo", [("1h",), None, "1h"])
+def test_constructor_rechaza_catalogo_de_otro_tipo(catalogo: Any) -> None:
+    with pytest.raises(SnapshotValidationError, match="interval_catalog"):
+        SnapshotFactory(contract_version="0.1.0", interval_catalog=catalogo)
+
+
+# --- Entradas estructurales ---
+
+def test_rechaza_bars_vacio() -> None:
+    with pytest.raises(SnapshotValidationError, match="bars"):
+        _build(bars=())
+
+
+def test_rechaza_elemento_que_no_es_candle() -> None:
+    with pytest.raises(SnapshotValidationError, match="Candle"):
+        _build(bars=(_barras()[0], "no-es-vela"))
+
+
+def test_rechaza_intervalo_fuera_del_catalogo() -> None:
+    with pytest.raises(SnapshotValidationError):
+        _build(interval="4h")
+
+
+def test_rechaza_intervalo_no_str() -> None:
+    with pytest.raises(SnapshotValidationError):
+        _build(interval=1)
+
+
+def test_ordena_velas_de_entrada() -> None:
+    primera, segunda = _barras()
+    snapshot = _build(bars=(segunda, primera))
+
+    assert snapshot.bars == (primera, segunda)
+
+
+# --- Validaciones delegadas en MarketSnapshot ---
+
+def test_rechaza_open_time_duplicado() -> None:
+    barras = (
+        _barras()[0],
+        _vela(_t(0), _t(2), open_="103.5", high="106", low="102", close="104"),
+    )
+
+    with pytest.raises(SnapshotValidationError, match="creciente"):
+        _build(bars=barras)
+
+
+def test_rechaza_velas_solapadas() -> None:
+    barras = (
+        _barras()[0],
+        _vela(_t(0, 30), _t(2), open_="103.5", high="106", low="102", close="104"),
+    )
+
+    with pytest.raises(SnapshotValidationError, match="solapadas"):
+        _build(bars=barras)
+
+
+def test_rechaza_vela_cerrada_despues_de_as_of() -> None:
+    with pytest.raises(SnapshotValidationError, match="as_of_utc"):
+        _build(as_of_utc=_t(1, 30))
+
+
+def test_rechaza_dato_no_disponible_en_as_of() -> None:
+    barras = (
+        _barras()[0],
+        _vela(
+            _t(1),
+            _t(2),
+            available_at=_t(2, 45),
+            open_="103.5",
+            high="106",
+            low="102",
+            close="104",
+        ),
+    )
+
+    with pytest.raises(SnapshotValidationError, match="anti-lookahead"):
+        _build(bars=barras, as_of_utc=_t(2, 30))
+
+
+def test_rechaza_proveedor_heterogeneo() -> None:
+    barras = (
+        _barras()[0],
+        _vela(
+            _t(1),
+            _t(2),
+            open_="103.5",
+            high="106",
+            low="102",
+            close="104",
+            provider="otro",
+        ),
+    )
+
+    with pytest.raises(SnapshotValidationError, match="provider"):
+        _build(bars=barras)
+
+
+def test_rechaza_moneda_heterogenea() -> None:
+    barras = (
+        _barras()[0],
+        _vela(
+            _t(1),
+            _t(2),
+            open_="103.5",
+            high="106",
+            low="102",
+            close="104",
+            currency="EUR",
+        ),
+    )
+
+    with pytest.raises(SnapshotValidationError, match="currency"):
+        _build(bars=barras)
+
+
+def test_rechaza_mezcla_simulado_real() -> None:
+    barras = (
+        _barras()[0],
+        _vela(
+            _t(1),
+            _t(2),
+            open_="103.5",
+            high="106",
+            low="102",
+            close="104",
+            is_simulated=True,
+        ),
+    )
+
+    with pytest.raises(SnapshotValidationError, match="is_simulated"):
+        _build(bars=barras)
+
+
+# --- Reglas cruzadas (D-0xx pendiente) ---
+
+def test_rechaza_quality_is_simulated_distinto() -> None:
+    with pytest.raises(SnapshotValidationError, match="quality.is_simulated"):
+        _build(quality=QualityReport("ok", 2, 5, True))
+
+
+def test_rechaza_provenance_simulated_con_is_simulated_false() -> None:
+    with pytest.raises(SnapshotValidationError, match="provenance.kind"):
+        _build(provenance=Provenance("simulated", "fixture"))
+
+
+def test_rechaza_provenance_no_simulated_con_is_simulated_true() -> None:
+    with pytest.raises(SnapshotValidationError, match="provenance.kind"):
+        _build(
+            is_simulated=True,
+            provenance=Provenance("observed", "proveedor_prueba"),
+            quality=QualityReport("ok", 2, 5, True),
+        )
+
+
+# --- Metadata ---
+
+def test_metadata_se_congela_y_no_conserva_alias() -> None:
+    original = {"a": 1}
+    snapshot = _build(metadata=original)
+
+    original["a"] = 99
+    original["b"] = 2
+
+    assert type(snapshot.metadata) is MappingProxyType
+    assert snapshot.metadata["a"] == 1
+    assert "b" not in snapshot.metadata
+    assert snapshot.recomputed_hash() == snapshot.content_hash
+
+
+def test_rechaza_metadata_con_set() -> None:
+    with pytest.raises(ImmutabilityError):
+        _build(metadata={"x": {1, 2}})
+
+
+def test_rechaza_metadata_con_float() -> None:
+    with pytest.raises(CanonicalizationError):
+        _build(metadata={"x": 1.5})
+
+
+# --- Determinismo (T-24, T-25) ---
+
+def test_dos_construcciones_equivalentes_dan_la_misma_identidad() -> None:
+    primero = _build()
+    segundo = _build()
+
+    assert primero.snapshot_id == segundo.snapshot_id
+    assert primero.content_hash == segundo.content_hash
+
+
+def test_el_orden_de_entrada_no_cambia_la_identidad() -> None:
+    primera, segunda = _barras()
+    directo = _build(bars=(primera, segunda))
+    invertido = _build(bars=(segunda, primera))
+
+    assert directo.snapshot_id == invertido.snapshot_id
+    assert directo.content_hash == invertido.content_hash
+
+
+def test_ultimo_digito_de_un_precio_cambia_el_snapshot_id() -> None:
+    barras = (
+        _barras()[0],
+        _vela(
+            _t(1),
+            _t(2),
+            open_="103.5",
+            high="106",
+            low="102",
+            close="104.000001",
+            volume="12",
+        ),
+    )
+
+    base = _build()
+    variado = _build(bars=barras)
+
+    assert base.snapshot_id != variado.snapshot_id
+
+
+# --- Pureza (T-26) ---
+
+def test_modulo_snapshot_factory_es_puro() -> None:
+    ruta = Path(snapshot_factory.__file__)
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    prohibidos = {"os", "pathlib", "sqlite3", "requests", "socket", "time"}
+
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            for alias in nodo.names:
+                assert alias.name.split(".")[0] not in prohibidos
+        elif isinstance(nodo, ast.ImportFrom):
+            modulo = (nodo.module or "").split(".")[0]
+            assert modulo not in prohibidos
+        elif isinstance(nodo, ast.Attribute):
+            assert nodo.attr not in {"now", "utcnow"}
+
+
+# --- Sin efectos secundarios sobre las entradas ---
+
+def test_build_no_modifica_las_velas_ni_la_metadata() -> None:
+    primera, segunda = _barras()
+    barras = [segunda, primera]
+    metadata = {"a": 1}
+
+    snapshot = _build(bars=barras, metadata=metadata)
+
+    assert barras == [segunda, primera]
+    assert metadata == {"a": 1}
+    assert snapshot.bars == (primera, segunda)
