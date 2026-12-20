@@ -185,6 +185,18 @@ def test_mutar_dict_original_no_altera_el_snapshot() -> None:
     assert "c" not in snapshot.metadata
 
 
+def test_snapshot_copia_metadata_y_elimina_el_alias() -> None:
+    original = {"a": 1, "b": "x"}
+    snapshot = make_snapshot(metadata=MappingProxyType(original))
+
+    original["a"] = 99
+    original["c"] = 2
+
+    assert snapshot.metadata["a"] == 1
+    assert "c" not in snapshot.metadata
+    assert snapshot.recomputed_hash() == snapshot.content_hash
+
+
 def test_es_inmutable() -> None:
     snapshot = make_snapshot()
 

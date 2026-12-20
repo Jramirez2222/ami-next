@@ -17,7 +17,7 @@ from ami_next.domain.errors import (
     SnapshotIntegrityError,
     SnapshotValidationError,
 )
-from ami_next.domain.freeze import is_frozen
+from ami_next.domain.freeze import deep_freeze, is_frozen
 from ami_next.domain.models.candle import Candle
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
@@ -195,6 +195,9 @@ class MarketSnapshot:
             raise SnapshotValidationError(
                 "metadata: debe estar congelada en profundidad"
             )
+
+        # 12b. Copia propia: elimina cualquier alias mutable externo.
+        object.__setattr__(self, "metadata", deep_freeze(self.metadata))
 
         # 13. Identidad derivada, siempre al final.
         derivado_id, derivado_hash = derive_identity(self.payload())
