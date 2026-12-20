@@ -27,3 +27,19 @@ def deep_freeze(value: Any) -> Any:
             "set/frozenset prohibido en dominio: orden no determinista (G-13)"
         )
     return value
+
+
+def is_frozen(value: Any) -> bool:
+    """Indica si una estructura esta congelada en profundidad (R-033)."""
+    if type(value) is MappingProxyType:
+        return all(
+            type(key) is str and is_frozen(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, Mapping):
+        return False
+    if isinstance(value, tuple):
+        return type(value) is tuple and all(is_frozen(item) for item in value)
+    if isinstance(value, (list, set, frozenset, bytearray)):
+        return False
+    return True

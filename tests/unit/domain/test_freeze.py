@@ -8,7 +8,7 @@ from types import MappingProxyType
 import pytest
 
 from ami_next.domain.errors import ImmutabilityError
-from ami_next.domain.freeze import deep_freeze
+from ami_next.domain.freeze import deep_freeze, is_frozen
 
 
 class Etiqueta(Enum):
@@ -122,3 +122,50 @@ def test_claves_str_normales_siguen_funcionando_incluso_anidadas() -> None:
 
     assert isinstance(frozen["a"], MappingProxyType)
     assert frozen["a"]["b"][0]["c"] == 1
+
+
+# --- is_frozen ---
+
+def test_is_frozen_proxy_de_escalares() -> None:
+    assert is_frozen(MappingProxyType({"a": 1, "b": "x", "c": None})) is True
+
+
+def test_is_frozen_proxy_con_tuple_anidada() -> None:
+    assert is_frozen(MappingProxyType({"a": (1, (2, 3))})) is True
+
+
+def test_is_frozen_dict_plano_es_false() -> None:
+    assert is_frozen({"a": 1}) is False
+
+
+def test_is_frozen_proxy_con_lista_es_false() -> None:
+    assert is_frozen(MappingProxyType({"a": [1]})) is False
+
+
+def test_is_frozen_proxy_con_dict_es_false() -> None:
+    assert is_frozen(MappingProxyType({"a": {"b": 1}})) is False
+
+
+def test_is_frozen_tuple_con_lista_es_false() -> None:
+    assert is_frozen((1, [2])) is False
+
+
+def test_is_frozen_set_es_false() -> None:
+    assert is_frozen({1, 2}) is False
+    assert is_frozen(frozenset({1, 2})) is False
+
+
+def test_is_frozen_lista_y_bytearray_son_false() -> None:
+    assert is_frozen([1, 2]) is False
+    assert is_frozen(bytearray(b"ab")) is False
+
+
+def test_is_frozen_escalares_son_true() -> None:
+    assert is_frozen(1) is True
+    assert is_frozen("texto") is True
+    assert is_frozen(None) is True
+    assert is_frozen(True) is True
+
+
+def test_is_frozen_proxy_con_clave_no_str_es_false() -> None:
+    assert is_frozen(MappingProxyType({1: "a"})) is False
