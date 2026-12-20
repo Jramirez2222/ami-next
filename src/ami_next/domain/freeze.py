@@ -11,9 +11,14 @@ from ami_next.domain.errors import ImmutabilityError
 def deep_freeze(value: Any) -> Any:
     """Congela recursivamente: Mapping a MappingProxyType, list/tuple a tuple."""
     if isinstance(value, Mapping):
+        for key in value:
+            if type(key) is not str:
+                raise ImmutabilityError(
+                    f"clave no-string en mapping: {type(key).__name__}"
+                )
         # Copia propia: envolver el dict original dejaria un alias mutable.
         return MappingProxyType(
-            {str(key): deep_freeze(item) for key, item in value.items()}
+            {key: deep_freeze(item) for key, item in value.items()}
         )
     if isinstance(value, (list, tuple)):
         return tuple(deep_freeze(item) for item in value)

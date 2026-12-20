@@ -29,6 +29,10 @@ class Color(Enum):
     RED = "red"
 
 
+class EtiquetaStr(str, Enum):
+    A = "a"
+
+
 # T-10
 def test_mismo_hash_con_distinto_orden_de_claves() -> None:
     primero = {"b": {"y": 2, "x": 1}, "a": [1, 2]}
@@ -162,3 +166,30 @@ def test_bool_no_se_confunde_con_int() -> None:
     assert canonical_json(0) == "0"
     assert content_hash({"v": True}) != content_hash({"v": 1})
     assert content_hash({"v": False}) != content_hash({"v": 0})
+
+
+def test_rechaza_clave_int() -> None:
+    with pytest.raises(CanonicalizationError, match="int"):
+        to_canonical({1: "a"})
+
+
+def test_rechaza_colision_entre_int_y_str() -> None:
+    with pytest.raises(CanonicalizationError):
+        to_canonical({1: "a", "1": "b"})
+
+
+def test_rechaza_clave_enum() -> None:
+    with pytest.raises(CanonicalizationError):
+        to_canonical({Color.RED: "a"})
+
+
+def test_rechaza_clave_enum_que_hereda_de_str() -> None:
+    with pytest.raises(CanonicalizationError):
+        to_canonical({EtiquetaStr.A: "a"})
+
+
+def test_claves_str_normales_siguen_funcionando_incluso_anidadas() -> None:
+    payload = {"a": {"b": [{"c": 1}]}}
+
+    assert canonical_json(payload) == '{"a":{"b":[{"c":1}]}}'
+    assert content_hash(payload) == content_hash({"a": {"b": [{"c": 1}]}})

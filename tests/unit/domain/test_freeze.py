@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from types import MappingProxyType
 
 import pytest
 
 from ami_next.domain.errors import ImmutabilityError
 from ami_next.domain.freeze import deep_freeze
+
+
+class Etiqueta(Enum):
+    A = "a"
+
+
+class EtiquetaStr(str, Enum):
+    A = "a"
 
 
 def test_rechaza_set() -> None:
@@ -86,3 +95,30 @@ def test_escalares_sin_cambios() -> None:
     assert deep_freeze("texto") == "texto"
     assert deep_freeze(None) is None
     assert deep_freeze(True) is True
+
+
+def test_rechaza_clave_int() -> None:
+    with pytest.raises(ImmutabilityError, match="int"):
+        deep_freeze({1: "a"})
+
+
+def test_rechaza_colision_entre_int_y_str() -> None:
+    with pytest.raises(ImmutabilityError):
+        deep_freeze({1: "a", "1": "b"})
+
+
+def test_rechaza_clave_enum() -> None:
+    with pytest.raises(ImmutabilityError):
+        deep_freeze({Etiqueta.A: "a"})
+
+
+def test_rechaza_clave_enum_que_hereda_de_str() -> None:
+    with pytest.raises(ImmutabilityError):
+        deep_freeze({EtiquetaStr.A: "a"})
+
+
+def test_claves_str_normales_siguen_funcionando_incluso_anidadas() -> None:
+    frozen = deep_freeze({"a": {"b": [{"c": 1}]}})
+
+    assert isinstance(frozen["a"], MappingProxyType)
+    assert frozen["a"]["b"][0]["c"] == 1

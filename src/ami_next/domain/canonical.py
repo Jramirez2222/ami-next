@@ -24,10 +24,12 @@ def _iso_utc(value: datetime) -> str:
 def to_canonical(value: Any) -> Any:
     """Convierte un valor de dominio en su representacion canonica."""
     if isinstance(value, Mapping):
-        return {
-            str(key): to_canonical(value[key])
-            for key in sorted(value, key=str)
-        }
+        for key in value:
+            if type(key) is not str:
+                raise CanonicalizationError(
+                    f"clave no-string en mapping: {type(key).__name__}"
+                )
+        return {key: to_canonical(value[key]) for key in sorted(value)}
     if isinstance(value, (list, tuple)):
         return [to_canonical(item) for item in value]
     if isinstance(value, Enum):
