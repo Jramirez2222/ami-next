@@ -25,6 +25,7 @@ class SnapshotRepository(Protocol):
     def add(self, snapshot: MarketSnapshot) -> None:
         """Guarda un snapshot nuevo.
 
+        add rechaza cualquier objeto que no sea MarketSnapshot (por ejemplo MarketPreview).
         Lanza DuplicateSnapshotError si ya existe el snapshot_id o el
         content_hash. Nunca sobrescribe ni modifica lo almacenado.
         """

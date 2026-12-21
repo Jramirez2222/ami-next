@@ -12,6 +12,7 @@ from ami_next.domain import canonical
 from ami_next.domain.errors import (
     CanonicalizationError,
     SnapshotIntegrityError,
+    SnapshotValidationError,
 )
 from ami_next.domain.models.snapshot import MarketSnapshot
 from ami_next.domain.services.snapshot_factory import SnapshotFactory
@@ -63,6 +64,10 @@ class SqliteSnapshotRepository:
 
     def add(self, snapshot: MarketSnapshot) -> None:
         """Inserta un snapshot nuevo o lanza DuplicateSnapshotError."""
+        if type(snapshot) is not MarketSnapshot:
+            raise SnapshotValidationError(
+                "snapshot: se exige MarketSnapshot exacto (MarketPreview no es persistible)"
+            )
         raw_payload = snapshot.payload()
         payload_json = canonical.canonical_json(raw_payload)
         canonical_payload = canonical.to_canonical(raw_payload)

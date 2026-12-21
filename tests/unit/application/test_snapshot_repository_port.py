@@ -15,8 +15,14 @@ from ami_next.application.ports.snapshot_repository import (
     DuplicateSnapshotError,
     SnapshotRepository,
 )
-from ami_next.domain.errors import DomainError, SnapshotIntegrityError
+from ami_next.domain.errors import (
+    DomainError,
+    SnapshotIntegrityError,
+    SnapshotValidationError,
+)
 from ami_next.domain.models.candle import Candle
+from ami_next.domain.models.open_candle import OpenCandle
+from ami_next.domain.models.preview import MarketPreview
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
 from ami_next.domain.models.snapshot import MarketSnapshot
@@ -31,6 +37,10 @@ class InMemorySnapshotRepository:
         self._por_id: dict[str, MarketSnapshot] = {}
 
     def add(self, snapshot: MarketSnapshot) -> None:
+        if type(snapshot) is not MarketSnapshot:
+            raise SnapshotValidationError(
+                "snapshot: se exige MarketSnapshot exacto (MarketPreview no es persistible)"
+            )
         if snapshot.snapshot_id in self._por_id:
             raise DuplicateSnapshotError(snapshot.snapshot_id)
         if any(
@@ -168,3 +178,36 @@ def test_add_dos_veces_lanza_duplicate_snapshot_error() -> None:
 
     with pytest.raises(DuplicateSnapshotError):
         repositorio.add(snapshot)
+
+
+def _preview() -> MarketPreview:
+    bar = OpenCandle(
+        open_time_utc=_t(0),
+        close_time_utc=_t(1),
+        observed_at_utc=_t(0, 30),
+        open=Decimal("100"),
+        high=Decimal("105"),
+        low=Decimal("99"),
+        close=Decimal("103.5"),
+        volume=Decimal("10"),
+        currency="USD",
+        provider="proveedor_prueba",
+        is_simulated=False,
+        is_preview=True,
+    )
+    factory = SnapshotFactory(
+        contract_version="0.1.0", interval_catalog=IntervalCatalog(("1h",))
+    )
+    return factory.build_preview(
+        symbol="BTCUSDT",
+        interval="1h",
+        open_bar=bar,
+        as_of_utc=_t(0, 30),
+        ttl_seconds=60,
+    )
+
+
+def test_fake_rechaza_market_preview() -> None:
+    repositorio = InMemorySnapshotRepository()
+    with pytest.raises(SnapshotValidationError, match="MarketSnapshot"):
+        repositorio.add(_preview())  # type: ignore[arg-type]

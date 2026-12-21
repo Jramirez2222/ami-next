@@ -14,8 +14,10 @@ from ami_next.application.ports.snapshot_repository import (
     DuplicateSnapshotError,
     SnapshotRepository,
 )
-from ami_next.domain.errors import SnapshotIntegrityError
+from ami_next.domain.errors import SnapshotIntegrityError, SnapshotValidationError
 from ami_next.domain.models.candle import Candle
+from ami_next.domain.models.open_candle import OpenCandle
+from ami_next.domain.models.preview import MarketPreview
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
 from ami_next.domain.models.snapshot import MarketSnapshot
@@ -341,3 +343,54 @@ def test_segundo_snapshot_distinto_se_guarda_como_segunda_fila(
     assert recuperado is not None
     assert recuperado.symbol == "ETHUSDT"
     assert recuperado.content_hash == segundo.content_hash
+
+
+def _preview() -> MarketPreview:
+    bar = OpenCandle(
+        open_time_utc=_t(0),
+        close_time_utc=_t(1),
+        observed_at_utc=_t(0, 30),
+        open=Decimal("100"),
+        high=Decimal("105"),
+        low=Decimal("99"),
+        close=Decimal("103.5"),
+        volume=Decimal("10"),
+        currency="USD",
+        provider="proveedor_prueba",
+        is_simulated=False,
+        is_preview=True,
+    )
+    factory = SnapshotFactory(
+        contract_version="0.1.0",
+        interval_catalog=IntervalCatalog(("1h", "1d")),
+    )
+    return factory.build_preview(
+        symbol="BTCUSDT",
+        interval="1h",
+        open_bar=bar,
+        as_of_utc=_t(0, 30),
+        ttl_seconds=60,
+    )
+
+
+def test_add_preview_lanza_snapshot_validation_error_y_tabla_sigue_vacia(
+    entorno: tuple[sqlite3.Connection, SqliteSnapshotRepository, FakeClock],
+) -> None:
+    conexion, repositorio, _ = entorno
+    preview = _preview()
+
+    with pytest.raises(SnapshotValidationError, match="MarketSnapshot"):
+        repositorio.add(preview)  # type: ignore[arg-type]
+
+    assert _contar_snapshots(conexion) == 0
+
+
+def test_rehydrate_rechaza_payload_de_preview_por_claves_distintas() -> None:
+    preview = _preview()
+
+    with pytest.raises(SnapshotIntegrityError):
+        SnapshotFactory.rehydrate(
+            preview.payload(),
+            snapshot_id=preview.preview_id,
+            content_hash="sha256:" + "0" * 64,
+        )
