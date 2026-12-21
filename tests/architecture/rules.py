@@ -391,3 +391,203 @@ def check_tx2_clock_calls_only_in_system_clock(
             )
         )
     return violations
+
+
+# --- T-30 / T-31: soporte de decoradores dataclass ---
+
+
+def _dataclass_decorator_info(decorator: ast.AST) -> tuple[bool, bool, bool]:
+    """Devuelve (es_dataclass, frozen_true, slots_true) para un decorador."""
+    if isinstance(decorator, ast.Call):
+        func = decorator.func
+        call = decorator
+    else:
+        func = decorator
+        call = None
+
+    is_dataclass = (
+        isinstance(func, ast.Name) and func.id == "dataclass"
+    ) or (isinstance(func, ast.Attribute) and func.attr == "dataclass")
+    if not is_dataclass:
+        return False, False, False
+
+    frozen = False
+    slots = False
+    if call is not None:
+        for keyword in call.keywords:
+            if (
+                isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+            ):
+                if keyword.arg == "frozen":
+                    frozen = True
+                elif keyword.arg == "slots":
+                    slots = True
+    return True, frozen, slots
+
+
+def _dataclass_decorators(class_node: ast.ClassDef) -> list[ast.AST]:
+    decorators: list[ast.AST] = []
+    for decorator in class_node.decorator_list:
+        is_dataclass, _frozen, _slots = _dataclass_decorator_info(decorator)
+        if is_dataclass:
+            decorators.append(decorator)
+    return decorators
+
+
+# --- T-30: dataclasses de domain con frozen=True y slots=True ---
+
+
+def check_t30_domain_dataclasses_are_frozen_slotted(
+    sources: Mapping[str, str],
+) -> list[Violation]:
+    violations: list[Violation] = []
+    for path in sorted(sources):
+        if not _is_in_package(path, "domain"):
+            continue
+        tree = _parse(sources[path])
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for decorator in _dataclass_decorators(node):
+                _is_dc, frozen, slots = _dataclass_decorator_info(decorator)
+                if not frozen or not slots:
+                    violations.append(
+                        Violation(
+                            path,
+                            decorator.lineno,
+                            (
+                                f"clase dataclass {node.name} en domain debe usar "
+                                "@dataclass(frozen=True, slots=True)"
+                            ),
+                        )
+                    )
+    return violations
+
+
+# --- T-31: campos inmutables y sin float en domain ---
+
+_T31_FORBIDDEN_ANNOTATION_NAMES = frozenset(
+    {
+        "list",
+        "dict",
+        "set",
+        "List",
+        "Dict",
+        "Set",
+        "MutableMapping",
+        "MutableSequence",
+        "MutableSet",
+        "bytearray",
+        "float",
+    }
+)
+
+
+def _forbidden_annotation_names(annotation: ast.AST) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(annotation):
+        if isinstance(node, ast.Name):
+            name = node.id
+        elif isinstance(node, ast.Attribute):
+            name = node.attr
+        else:
+            continue
+        if name in _T31_FORBIDDEN_ANNOTATION_NAMES:
+            found.add(name)
+    return found
+
+
+def check_t31_domain_value_constraints(
+    sources: Mapping[str, str],
+) -> list[Violation]:
+    violations: list[Violation] = []
+    for path in sorted(sources):
+        if not _is_in_package(path, "domain"):
+            continue
+        tree = _parse(sources[path])
+        is_model_or_value = _is_in_package(
+            path, "domain/models"
+        ) or _is_in_package(path, "domain/values")
+
+        if is_model_or_value:
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                if not _dataclass_decorators(node):
+                    continue
+                for statement in node.body:
+                    if not isinstance(statement, ast.AnnAssign):
+                        continue
+                    for name in sorted(
+                        _forbidden_annotation_names(statement.annotation)
+                    ):
+                        violations.append(
+                            Violation(
+                                path,
+                                statement.lineno,
+                                (
+                                    f"tipo prohibido en campo de {node.name}: "
+                                    f"{name}"
+                                ),
+                            )
+                        )
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, float):
+                violations.append(
+                    Violation(
+                        path,
+                        node.lineno,
+                        "constante float prohibida en domain",
+                    )
+                )
+            elif isinstance(node, ast.Call):
+                func = node.func
+                is_float_call = (
+                    isinstance(func, ast.Name) and func.id == "float"
+                ) or (
+                    isinstance(func, ast.Attribute) and func.attr == "float"
+                )
+                if is_float_call:
+                    violations.append(
+                        Violation(
+                            path,
+                            node.lineno,
+                            "llamada a float() prohibida en domain",
+                        )
+                    )
+    return violations
+
+
+# --- T-32: solo SnapshotFactory construye MarketSnapshot ---
+
+
+def check_t32_market_snapshot_only_in_factory(
+    sources: Mapping[str, str],
+) -> list[Violation]:
+    violations: list[Violation] = []
+    allowed_path = "domain/services/snapshot_factory.py"
+    for path in sorted(sources):
+        if _normalize_path(path) == allowed_path:
+            continue
+        tree = _parse(sources[path])
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            is_market_snapshot_call = (
+                isinstance(func, ast.Name) and func.id == "MarketSnapshot"
+            ) or (
+                isinstance(func, ast.Attribute)
+                and func.attr == "MarketSnapshot"
+            )
+            if is_market_snapshot_call:
+                violations.append(
+                    Violation(
+                        path,
+                        node.lineno,
+                        "MarketSnapshot solo puede construirse en SnapshotFactory",
+                    )
+                )
+    return violations
