@@ -198,7 +198,7 @@ def test_t38_add_dos_veces_lanza_duplicate_y_deja_una_fila(
 
     repositorio.add(snapshot)
 
-    with pytest.raises(DuplicateSnapshotError):
+    with pytest.raises(DuplicateSnapshotError, match="UNIQUE"):
         repositorio.add(snapshot)
 
     assert _contar_snapshots(conexion) == 1
@@ -221,7 +221,7 @@ def test_t39_payload_alterado_en_disco_lanza_snapshot_integrity_error(
     )
     conexion.commit()
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="no coincide"):
         repositorio.get(snapshot.snapshot_id)
 
 
@@ -239,7 +239,7 @@ def test_t39b_symbol_alterado_en_columna_lanza_snapshot_integrity_error(
     )
     conexion.commit()
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="no coincide"):
         repositorio.get(snapshot.snapshot_id)
 
 
@@ -257,7 +257,7 @@ def test_t39c_payload_sha256_alterado_lanza_snapshot_integrity_error(
     )
     conexion.commit()
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="no coincide"):
         repositorio.get(snapshot.snapshot_id)
 
 
@@ -388,7 +388,7 @@ def test_add_preview_lanza_snapshot_validation_error_y_tabla_sigue_vacia(
 def test_rehydrate_rechaza_payload_de_preview_por_claves_distintas() -> None:
     preview = _preview()
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="claves no coinciden"):
         SnapshotFactory.rehydrate(
             preview.payload(),
             snapshot_id=preview.preview_id,

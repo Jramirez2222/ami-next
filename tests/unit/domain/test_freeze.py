@@ -21,12 +21,12 @@ class EtiquetaStr(str, Enum):
 
 
 def test_rechaza_set() -> None:
-    with pytest.raises(ImmutabilityError):
+    with pytest.raises(ImmutabilityError, match="set/frozenset prohibido"):
         deep_freeze({1, 2, 3})
 
 
 def test_rechaza_frozenset() -> None:
-    with pytest.raises(ImmutabilityError):
+    with pytest.raises(ImmutabilityError, match="set/frozenset prohibido"):
         deep_freeze(frozenset({1, 2, 3}))
 
 
@@ -104,17 +104,17 @@ def test_rechaza_clave_int() -> None:
 
 
 def test_rechaza_colision_entre_int_y_str() -> None:
-    with pytest.raises(ImmutabilityError):
+    with pytest.raises(ImmutabilityError, match="clave no-string"):
         deep_freeze({1: "a", "1": "b"})
 
 
 def test_rechaza_clave_enum() -> None:
-    with pytest.raises(ImmutabilityError):
+    with pytest.raises(ImmutabilityError, match="clave no-string"):
         deep_freeze({Etiqueta.A: "a"})
 
 
 def test_rechaza_clave_enum_que_hereda_de_str() -> None:
-    with pytest.raises(ImmutabilityError):
+    with pytest.raises(ImmutabilityError, match="clave no-string"):
         deep_freeze({EtiquetaStr.A: "a"})
 
 

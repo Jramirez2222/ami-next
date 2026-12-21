@@ -124,20 +124,20 @@ def test_prefijo_de_dominio_forma_parte_del_hash() -> None:
 
 
 def test_float_rechazado() -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="float prohibido"):
         to_canonical(1.5)
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="float prohibido"):
         canonical_json({"v": 1.5})
 
 
 @pytest.mark.parametrize("valor", [Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity")])
 def test_decimal_no_finito_rechazado(valor: Decimal) -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="Decimal no finito"):
         to_canonical(valor)
 
 
 def test_datetime_sin_zona_rechazado() -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="datetime sin zona horaria"):
         to_canonical(datetime(2026, 1, 1, 12, 0, 0))
 
 
@@ -175,17 +175,17 @@ def test_rechaza_clave_int() -> None:
 
 
 def test_rechaza_colision_entre_int_y_str() -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="clave no-string"):
         to_canonical({1: "a", "1": "b"})
 
 
 def test_rechaza_clave_enum() -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="clave no-string"):
         to_canonical({Color.RED: "a"})
 
 
 def test_rechaza_clave_enum_que_hereda_de_str() -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="clave no-string"):
         to_canonical({EtiquetaStr.A: "a"})
 
 

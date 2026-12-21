@@ -304,12 +304,12 @@ def test_metadata_se_congela_y_no_conserva_alias() -> None:
 
 
 def test_rechaza_metadata_con_set() -> None:
-    with pytest.raises(ImmutabilityError):
+    with pytest.raises(ImmutabilityError, match="set/frozenset prohibido"):
         _build(metadata={"x": {1, 2}})
 
 
 def test_rechaza_metadata_con_float() -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(CanonicalizationError, match="float prohibido"):
         _build(metadata={"x": 1.5})
 
 
@@ -497,7 +497,7 @@ def test_rehydrate_rechaza_payload_sin_una_clave() -> None:
     payload = _payload_de_disco(snapshot)
     del payload["symbol"]
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="claves no coinciden"):
         SnapshotFactory.rehydrate(
             payload,
             snapshot_id=snapshot.snapshot_id,
@@ -510,7 +510,7 @@ def test_rehydrate_rechaza_payload_con_clave_extra() -> None:
     payload = _payload_de_disco(snapshot)
     payload["extra"] = 1
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="claves no coinciden"):
         SnapshotFactory.rehydrate(
             payload,
             snapshot_id=snapshot.snapshot_id,
@@ -523,7 +523,7 @@ def test_rehydrate_rechaza_payload_con_un_digito_alterado() -> None:
     payload = _payload_de_disco(snapshot)
     payload["bars"][0]["close"] = "103.6"
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="no coincide"):
         SnapshotFactory.rehydrate(
             payload,
             snapshot_id=snapshot.snapshot_id,
@@ -535,7 +535,7 @@ def test_rehydrate_rechaza_snapshot_id_alterado() -> None:
     snapshot = _build()
     payload = _payload_de_disco(snapshot)
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="snapshot_id no coincide"):
         SnapshotFactory.rehydrate(
             payload,
             snapshot_id=snapshot.snapshot_id + "-otro",
@@ -550,7 +550,7 @@ def test_rehydrate_rechaza_datetime_en_formato_distinto() -> None:
     content_hash = canonical.content_hash(payload)
     snapshot_id = canonical.short_id(payload)
 
-    with pytest.raises(SnapshotIntegrityError):
+    with pytest.raises(SnapshotIntegrityError, match="formato canonico"):
         SnapshotFactory.rehydrate(
             payload,
             snapshot_id=snapshot_id,

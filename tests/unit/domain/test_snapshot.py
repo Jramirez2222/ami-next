@@ -395,12 +395,12 @@ def test_is_valid_contract_version_rechaza(version: Any) -> None:
 
 
 def test_rechaza_symbol_con_minusculas() -> None:
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="symbol"):
         make_snapshot(symbol="btcusdt")
 
 
 def test_rechaza_interval_con_espacios() -> None:
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="interval"):
         make_snapshot(interval="1 h")
 
 
