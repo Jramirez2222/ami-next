@@ -6,10 +6,18 @@ datos: si algo no cumple las reglas, falla.
 
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, Mapping
 
-from ami_next.domain.errors import SnapshotValidationError, ValidationError
+from ami_next.domain import canonical
+from ami_next.domain.errors import (
+    CanonicalizationError,
+    SnapshotIntegrityError,
+    SnapshotValidationError,
+    ValidationError,
+)
 from ami_next.domain.freeze import deep_freeze
 from ami_next.domain.models.candle import Candle
 from ami_next.domain.models.provenance import Provenance
@@ -22,6 +30,89 @@ from ami_next.domain.models.snapshot import (
 )
 from ami_next.domain.temporal import require_utc
 from ami_next.domain.values.interval import Interval, IntervalCatalog
+
+_CANONICAL_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+_CANONICAL_DATETIME_PATTERN = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z"
+)
+_PAYLOAD_KEYS = (
+    "symbol",
+    "interval",
+    "bars",
+    "provider",
+    "provenance",
+    "quality",
+    "market_ts_utc",
+    "ingested_at_utc",
+    "as_of_utc",
+    "is_simulated",
+    "contract_version",
+    "metadata",
+)
+_CANDLE_KEYS = (
+    "open_time_utc",
+    "close_time_utc",
+    "available_at_utc",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "currency",
+    "provider",
+    "is_simulated",
+)
+_PROVENANCE_KEYS = ("kind", "source", "license_ref")
+_QUALITY_KEYS = (
+    "quality_status",
+    "bars_used",
+    "staleness_minutes",
+    "is_simulated",
+)
+
+
+def _require_exact_keys(
+    value: Any, expected_keys: tuple[str, ...], field: str
+) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise SnapshotIntegrityError(f"{field}: se exige Mapping")
+    if len(value) != len(expected_keys) or any(
+        key not in value for key in expected_keys
+    ):
+        raise SnapshotIntegrityError(
+            f"{field}: las claves no coinciden con el contrato"
+        )
+    return value
+
+
+def _parse_payload_datetime(value: Any, field: str) -> datetime:
+    if type(value) is not str or _CANONICAL_DATETIME_PATTERN.fullmatch(value) is None:
+        raise SnapshotIntegrityError(
+            f"{field}: datetime fuera del formato canonico"
+        )
+    try:
+        parsed = datetime.strptime(value, _CANONICAL_DATETIME_FORMAT)
+    except ValueError as exc:
+        raise SnapshotIntegrityError(
+            f"{field}: datetime canonico invalido"
+        ) from exc
+    return parsed.replace(tzinfo=timezone.utc)
+
+
+def _parse_payload_decimal(value: Any, field: str) -> Decimal:
+    if type(value) is not str:
+        raise SnapshotIntegrityError(f"{field}: se exige str decimal exacto")
+    try:
+        number = Decimal(value)
+    except InvalidOperation as exc:
+        raise SnapshotIntegrityError(f"{field}: Decimal invalido") from exc
+    if not number.is_finite():
+        raise SnapshotIntegrityError(f"{field}: Decimal no finito")
+    if format(number, "f") != value:
+        raise SnapshotIntegrityError(
+            f"{field}: representacion decimal no canonica"
+        )
+    return number
 
 
 class SnapshotFactory:
@@ -147,4 +238,107 @@ class SnapshotFactory:
             content_hash=content_hash,
             contract_version=self._contract_version,
             metadata=frozen_metadata,
+        )
+
+    @staticmethod
+    def rehydrate(
+        payload: Mapping[str, Any],
+        *,
+        snapshot_id: str,
+        content_hash: str,
+    ) -> MarketSnapshot:
+        """Reconstruye un snapshot historico desde su payload canonico."""
+        # 1. El payload debe tener exactamente las claves de compose_payload.
+        raw_payload = _require_exact_keys(payload, _PAYLOAD_KEYS, "payload")
+
+        # 2. Identidad verificada antes de reconstruir.
+        try:
+            derived_hash = canonical.content_hash(raw_payload)
+            derived_id = canonical.short_id(raw_payload)
+        except CanonicalizationError as exc:
+            raise SnapshotIntegrityError(
+                "payload: no se puede recalcular la identidad canonica"
+            ) from exc
+        if derived_hash != content_hash:
+            raise SnapshotIntegrityError(
+                "payload: content_hash no coincide con el payload canonico"
+            )
+        if derived_id != snapshot_id:
+            raise SnapshotIntegrityError(
+                "payload: snapshot_id no coincide con el payload canonico"
+            )
+
+        # 3. Reconstruccion estricta de tipos.
+        raw_bars = raw_payload["bars"]
+        if not isinstance(raw_bars, (list, tuple)):
+            raise SnapshotIntegrityError("bars: se exige lista de velas")
+        bars = []
+        for index, raw_bar in enumerate(raw_bars):
+            bar = _require_exact_keys(raw_bar, _CANDLE_KEYS, f"bars[{index}]")
+            bars.append(
+                Candle(
+                    open_time_utc=_parse_payload_datetime(
+                        bar["open_time_utc"], f"bars[{index}].open_time_utc"
+                    ),
+                    close_time_utc=_parse_payload_datetime(
+                        bar["close_time_utc"], f"bars[{index}].close_time_utc"
+                    ),
+                    available_at_utc=_parse_payload_datetime(
+                        bar["available_at_utc"],
+                        f"bars[{index}].available_at_utc",
+                    ),
+                    open=_parse_payload_decimal(
+                        bar["open"], f"bars[{index}].open"
+                    ),
+                    high=_parse_payload_decimal(
+                        bar["high"], f"bars[{index}].high"
+                    ),
+                    low=_parse_payload_decimal(
+                        bar["low"], f"bars[{index}].low"
+                    ),
+                    close=_parse_payload_decimal(
+                        bar["close"], f"bars[{index}].close"
+                    ),
+                    volume=_parse_payload_decimal(
+                        bar["volume"], f"bars[{index}].volume"
+                    ),
+                    currency=bar["currency"],
+                    provider=bar["provider"],
+                    is_simulated=bar["is_simulated"],
+                )
+            )
+
+        raw_provenance = _require_exact_keys(
+            raw_payload["provenance"], _PROVENANCE_KEYS, "provenance"
+        )
+        provenance = Provenance(**dict(raw_provenance))
+        raw_quality = _require_exact_keys(
+            raw_payload["quality"], _QUALITY_KEYS, "quality"
+        )
+        quality = QualityReport(**dict(raw_quality))
+        metadata = deep_freeze(raw_payload["metadata"])
+
+        # 4. Construccion directa. D-0xx pendiente: no se valida el intervalo
+        # contra catalogo porque se trata de un dato historico.
+        return MarketSnapshot(
+            snapshot_id=snapshot_id,
+            symbol=raw_payload["symbol"],
+            interval=raw_payload["interval"],
+            bars=tuple(bars),
+            provider=raw_payload["provider"],
+            provenance=provenance,
+            quality=quality,
+            market_ts_utc=_parse_payload_datetime(
+                raw_payload["market_ts_utc"], "market_ts_utc"
+            ),
+            ingested_at_utc=_parse_payload_datetime(
+                raw_payload["ingested_at_utc"], "ingested_at_utc"
+            ),
+            as_of_utc=_parse_payload_datetime(
+                raw_payload["as_of_utc"], "as_of_utc"
+            ),
+            is_simulated=raw_payload["is_simulated"],
+            content_hash=content_hash,
+            contract_version=raw_payload["contract_version"],
+            metadata=metadata,
         )

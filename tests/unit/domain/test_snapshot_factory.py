@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -11,9 +12,11 @@ from typing import Any
 
 import pytest
 
+from ami_next.domain import canonical
 from ami_next.domain.errors import (
     CanonicalizationError,
     ImmutabilityError,
+    SnapshotIntegrityError,
     SnapshotValidationError,
 )
 from ami_next.domain.models.candle import Candle
@@ -425,3 +428,146 @@ def test_rechaza_as_of_en_zona_distinta_de_utc() -> None:
 def test_rechaza_ingested_at_como_str() -> None:
     with pytest.raises(SnapshotValidationError, match="ingested_at_utc"):
         _build(ingested_at_utc="2026-01-01T02:05:00Z")
+
+
+# --- Rehidratacion desde payload canonico ---
+
+def _payload_de_disco(snapshot: MarketSnapshot) -> dict[str, Any]:
+    return json.loads(canonical.canonical_json(snapshot.payload()))
+
+
+def test_rehydrate_round_trip_conserva_identidad_y_bars() -> None:
+    snapshot = _build()
+    payload = _payload_de_disco(snapshot)
+
+    reconstruido = SnapshotFactory.rehydrate(
+        payload,
+        snapshot_id=snapshot.snapshot_id,
+        content_hash=snapshot.content_hash,
+    )
+
+    assert isinstance(reconstruido, MarketSnapshot)
+    assert reconstruido.snapshot_id == snapshot.snapshot_id
+    assert reconstruido.content_hash == snapshot.content_hash
+    assert len(reconstruido.bars) == len(snapshot.bars)
+    for original, recuperada in zip(snapshot.bars, reconstruido.bars):
+        assert recuperada.open_time_utc == original.open_time_utc
+        assert recuperada.close_time_utc == original.close_time_utc
+        assert recuperada.available_at_utc == original.available_at_utc
+        assert recuperada.open == original.open
+        assert recuperada.high == original.high
+        assert recuperada.low == original.low
+        assert recuperada.close == original.close
+        assert recuperada.volume == original.volume
+        assert recuperada.currency == original.currency
+        assert recuperada.provider == original.provider
+        assert recuperada.is_simulated == original.is_simulated
+
+
+def test_rehydrate_conserva_escala_de_los_decimales() -> None:
+    vela = _vela(
+        _t(0),
+        _t(1),
+        open_="1.10",
+        high="1.20",
+        low="1.00",
+        close="1.15",
+        volume="10.00",
+    )
+    snapshot = _build(bars=(vela,))
+    payload = _payload_de_disco(snapshot)
+
+    reconstruido = SnapshotFactory.rehydrate(
+        payload,
+        snapshot_id=snapshot.snapshot_id,
+        content_hash=snapshot.content_hash,
+    )
+
+    bar = reconstruido.bars[0]
+    assert str(bar.open) == "1.10"
+    assert bar.open.as_tuple().exponent == -2
+    assert str(bar.volume) == "10.00"
+
+
+def test_rehydrate_rechaza_payload_sin_una_clave() -> None:
+    snapshot = _build()
+    payload = _payload_de_disco(snapshot)
+    del payload["symbol"]
+
+    with pytest.raises(SnapshotIntegrityError):
+        SnapshotFactory.rehydrate(
+            payload,
+            snapshot_id=snapshot.snapshot_id,
+            content_hash=snapshot.content_hash,
+        )
+
+
+def test_rehydrate_rechaza_payload_con_clave_extra() -> None:
+    snapshot = _build()
+    payload = _payload_de_disco(snapshot)
+    payload["extra"] = 1
+
+    with pytest.raises(SnapshotIntegrityError):
+        SnapshotFactory.rehydrate(
+            payload,
+            snapshot_id=snapshot.snapshot_id,
+            content_hash=snapshot.content_hash,
+        )
+
+
+def test_rehydrate_rechaza_payload_con_un_digito_alterado() -> None:
+    snapshot = _build()
+    payload = _payload_de_disco(snapshot)
+    payload["bars"][0]["close"] = "103.6"
+
+    with pytest.raises(SnapshotIntegrityError):
+        SnapshotFactory.rehydrate(
+            payload,
+            snapshot_id=snapshot.snapshot_id,
+            content_hash=snapshot.content_hash,
+        )
+
+
+def test_rehydrate_rechaza_snapshot_id_alterado() -> None:
+    snapshot = _build()
+    payload = _payload_de_disco(snapshot)
+
+    with pytest.raises(SnapshotIntegrityError):
+        SnapshotFactory.rehydrate(
+            payload,
+            snapshot_id=snapshot.snapshot_id + "-otro",
+            content_hash=snapshot.content_hash,
+        )
+
+
+def test_rehydrate_rechaza_datetime_en_formato_distinto() -> None:
+    snapshot = _build()
+    payload = _payload_de_disco(snapshot)
+    payload["market_ts_utc"] = "2026-01-01T02:00:00Z"
+    content_hash = canonical.content_hash(payload)
+    snapshot_id = canonical.short_id(payload)
+
+    with pytest.raises(SnapshotIntegrityError):
+        SnapshotFactory.rehydrate(
+            payload,
+            snapshot_id=snapshot_id,
+            content_hash=content_hash,
+        )
+
+
+def test_rehydrate_metadata_decimal_vuelve_como_str_y_conserva_hash() -> None:
+    snapshot = _build(metadata={"precio": Decimal("1.10")})
+    payload = _payload_de_disco(snapshot)
+
+    assert payload["metadata"]["precio"] == "1.10"
+
+    reconstruido = SnapshotFactory.rehydrate(
+        payload,
+        snapshot_id=snapshot.snapshot_id,
+        content_hash=snapshot.content_hash,
+    )
+
+    assert type(reconstruido.metadata["precio"]) is str
+    assert reconstruido.metadata["precio"] == "1.10"
+    assert reconstruido.content_hash == snapshot.content_hash
+    assert reconstruido.recomputed_hash() == snapshot.content_hash
