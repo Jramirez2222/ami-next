@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
@@ -376,3 +376,52 @@ def test_build_no_modifica_las_velas_ni_la_metadata() -> None:
     assert barras == [segunda, primera]
     assert metadata == {"a": 1}
     assert snapshot.bars == (primera, segunda)
+
+
+# --- Validacion de tipos de entrada antes de componer (paso 3b) ---
+
+def test_rechaza_provenance_de_tipo_incorrecto_sin_attribute_error() -> None:
+    with pytest.raises(SnapshotValidationError, match="provenance"):
+        _build(provenance="observed")
+
+
+def test_rechaza_quality_de_tipo_incorrecto_sin_attribute_error() -> None:
+    with pytest.raises(SnapshotValidationError, match="quality"):
+        _build(quality=None)
+
+
+def test_rechaza_is_simulated_no_bool_con_provenance_observed() -> None:
+    with pytest.raises(SnapshotValidationError, match="is_simulated"):
+        _build(is_simulated=1)
+
+
+def test_rechaza_is_simulated_no_bool_con_provenance_simulated_por_tipo() -> None:
+    with pytest.raises(SnapshotValidationError, match="is_simulated"):
+        _build(is_simulated=1, provenance=Provenance("simulated", "fixture"))
+
+
+@pytest.mark.parametrize(
+    ("campo", "valor"), [("symbol", None), ("provider", 123)]
+)
+def test_rechaza_symbol_y_provider_no_str(campo: str, valor: Any) -> None:
+    with pytest.raises(SnapshotValidationError, match=campo):
+        _build(**{campo: valor})
+
+
+def test_rechaza_as_of_sin_zona_horaria() -> None:
+    with pytest.raises(SnapshotValidationError, match="as_of_utc"):
+        _build(as_of_utc=datetime(2026, 1, 1, 3, 0))
+
+
+def test_rechaza_as_of_en_zona_distinta_de_utc() -> None:
+    with pytest.raises(SnapshotValidationError, match="as_of_utc"):
+        _build(
+            as_of_utc=datetime(
+                2026, 1, 1, 3, 0, tzinfo=timezone(timedelta(hours=-5))
+            )
+        )
+
+
+def test_rechaza_ingested_at_como_str() -> None:
+    with pytest.raises(SnapshotValidationError, match="ingested_at_utc"):
+        _build(ingested_at_utc="2026-01-01T02:05:00Z")

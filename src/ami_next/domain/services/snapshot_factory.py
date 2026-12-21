@@ -20,6 +20,7 @@ from ami_next.domain.models.snapshot import (
     derive_identity,
     is_valid_contract_version,
 )
+from ami_next.domain.temporal import require_utc
 from ami_next.domain.values.interval import Interval, IntervalCatalog
 
 
@@ -79,16 +80,33 @@ class SnapshotFactory:
             raise SnapshotValidationError("metadata: se exige Mapping o None")
         frozen_metadata = deep_freeze(metadata_dict)
 
+        # 3b. Tipos de entrada antes de componer o aplicar reglas cruzadas.
+        if type(symbol) is not str:
+            raise SnapshotValidationError("symbol: se exige str de tipo exacto")
+        if type(provider) is not str:
+            raise SnapshotValidationError("provider: se exige str de tipo exacto")
+        if type(provenance) is not Provenance:
+            raise SnapshotValidationError("provenance: se exige Provenance exacto")
+        if type(quality) is not QualityReport:
+            raise SnapshotValidationError("quality: se exige QualityReport exacto")
+        if type(is_simulated) is not bool:
+            raise SnapshotValidationError("is_simulated: se exige bool exacto")
+        try:
+            require_utc(as_of_utc, "as_of_utc")
+            require_utc(ingested_at_utc, "ingested_at_utc")
+        except ValidationError as exc:
+            raise SnapshotValidationError(str(exc)) from exc
+
         # 4. Reglas cruzadas [PROPUESTA, decision D-0xx pendiente].
-        if type(quality) is QualityReport and type(provenance) is Provenance:
-            if quality.is_simulated != is_simulated:
-                raise SnapshotValidationError(
-                    "quality.is_simulated debe coincidir con is_simulated"
-                )
-            if (provenance.kind == "simulated") != (is_simulated is True):
-                raise SnapshotValidationError(
-                    "provenance.kind simulated debe coincidir con is_simulated"
-                )
+        # Los tipos ya estan garantizados por el bloque 3b.
+        if quality.is_simulated != is_simulated:
+            raise SnapshotValidationError(
+                "quality.is_simulated debe coincidir con is_simulated"
+            )
+        if (provenance.kind == "simulated") != (is_simulated is True):
+            raise SnapshotValidationError(
+                "provenance.kind simulated debe coincidir con is_simulated"
+            )
 
         # 5. Orden determinista por open_time_utc.
         ordered = tuple(sorted(items, key=lambda candle: candle.open_time_utc))
