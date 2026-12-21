@@ -563,7 +563,7 @@ def check_t31_domain_value_constraints(
     return violations
 
 
-# --- T-32: solo SnapshotFactory construye MarketSnapshot ---
+# --- T-32: solo SnapshotFactory construye MarketSnapshot / MarketPreview ---
 
 
 def check_t32_market_snapshot_only_in_factory(
@@ -591,6 +591,36 @@ def check_t32_market_snapshot_only_in_factory(
                         path,
                         node.lineno,
                         "MarketSnapshot solo puede construirse en SnapshotFactory",
+                    )
+                )
+    return violations
+
+
+def check_t32_market_preview_only_in_factory(
+    sources: Mapping[str, str],
+) -> list[Violation]:
+    violations: list[Violation] = []
+    allowed_path = "domain/services/snapshot_factory.py"
+    for path in sorted(sources):
+        if _normalize_path(path) == allowed_path:
+            continue
+        tree = _parse(sources[path])
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            is_market_preview_call = (
+                isinstance(func, ast.Name) and func.id == "MarketPreview"
+            ) or (
+                isinstance(func, ast.Attribute)
+                and func.attr == "MarketPreview"
+            )
+            if is_market_preview_call:
+                violations.append(
+                    Violation(
+                        path,
+                        node.lineno,
+                        "MarketPreview solo puede construirse en SnapshotFactory",
                     )
                 )
     return violations

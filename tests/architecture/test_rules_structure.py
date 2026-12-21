@@ -8,6 +8,7 @@ from architecture_helpers import load_sources
 from rules import (
     check_t30_domain_dataclasses_are_frozen_slotted,
     check_t31_domain_value_constraints,
+    check_t32_market_preview_only_in_factory,
     check_t32_market_snapshot_only_in_factory,
 )
 
@@ -230,3 +231,61 @@ def test_t32_no_marca_definicion_de_clase_ni_referencia_sin_llamada() -> None:
     }
 
     assert check_t32_market_snapshot_only_in_factory(fuentes) == []
+
+
+# --- T-32 (ampliado): solo SnapshotFactory construye MarketPreview ---
+
+
+def test_t32_codigo_real_solo_factory_construye_preview() -> None:
+    assert check_t32_market_preview_only_in_factory(load_sources("")) == []
+
+
+def test_t32_detecta_llamada_directa_market_preview_fuera_de_factory() -> None:
+    codigo = (
+        "from ami_next.domain.models.preview import MarketPreview\n"
+        "preview = MarketPreview()\n"
+    )
+    fuentes = {"src/ami_next/domain/services/x.py": codigo}
+
+    assert check_t32_market_preview_only_in_factory(fuentes) != []
+
+
+def test_t32_detecta_llamada_por_atributo_market_preview_fuera_de_factory() -> None:
+    codigo = "preview = preview_module.MarketPreview()\n"
+    fuentes = {"src/ami_next/infrastructure/x.py": codigo}
+
+    assert check_t32_market_preview_only_in_factory(fuentes) != []
+
+
+def test_t32_permite_llamada_market_preview_en_snapshot_factory() -> None:
+    codigo = (
+        "from ami_next.domain.models.preview import MarketPreview\n"
+        "preview = MarketPreview()\n"
+    )
+    fuentes = {"src/ami_next/domain/services/snapshot_factory.py": codigo}
+
+    assert check_t32_market_preview_only_in_factory(fuentes) == []
+
+
+def test_t32_no_marca_definicion_ni_referencia_sin_llamada_market_preview() -> None:
+    fuentes = {
+        "src/ami_next/domain/models/preview.py": (
+            "class MarketPreview:\n"
+            "    pass\n"
+        ),
+        "src/ami_next/domain/services/x.py": (
+            "from ami_next.domain.models.preview import MarketPreview\n"
+            "clase = MarketPreview\n"
+        ),
+    }
+
+    assert check_t32_market_preview_only_in_factory(fuentes) == []
+
+
+def test_t30_t31_cubren_nuevos_modulos_de_dominio() -> None:
+    fuentes = load_sources("domain")
+    rutas = "\n".join(fuentes.keys())
+    assert "domain/models/open_candle.py" in rutas
+    assert "domain/models/preview.py" in rutas
+    assert check_t30_domain_dataclasses_are_frozen_slotted(fuentes) == []
+    assert check_t31_domain_value_constraints(fuentes) == []
