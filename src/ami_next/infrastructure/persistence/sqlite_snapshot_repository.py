@@ -101,6 +101,10 @@ class SqliteSnapshotRepository:
 
     def get(self, snapshot_id: str) -> MarketSnapshot | None:
         """Lee y verifica un snapshot; devuelve None si no existe."""
+        if type(snapshot_id) is not str or not snapshot_id:
+            raise SnapshotValidationError(
+                "snapshot_id: se exige str no vacio de tipo exacto"
+            )
         row = self._connection.execute(_SELECT_SQL, (snapshot_id,)).fetchone()
         if row is None:
             return None

@@ -394,3 +394,62 @@ def test_rehydrate_rechaza_payload_de_preview_por_claves_distintas() -> None:
             snapshot_id=preview.preview_id,
             content_hash="sha256:" + "0" * 64,
         )
+
+def test_get_rechaza_snapshot_id_none(
+    entorno: tuple[sqlite3.Connection, SqliteSnapshotRepository, FakeClock],
+) -> None:
+    _, repositorio, _ = entorno
+    with pytest.raises(SnapshotValidationError, match="snapshot_id"):
+        repositorio.get(None)  # type: ignore[arg-type]
+
+
+def test_get_rechaza_snapshot_id_no_str(
+    entorno: tuple[sqlite3.Connection, SqliteSnapshotRepository, FakeClock],
+) -> None:
+    _, repositorio, _ = entorno
+    with pytest.raises(SnapshotValidationError, match="snapshot_id"):
+        repositorio.get(123)  # type: ignore[arg-type]
+
+
+def test_get_rechaza_snapshot_id_vacio(
+    entorno: tuple[sqlite3.Connection, SqliteSnapshotRepository, FakeClock],
+) -> None:
+    _, repositorio, _ = entorno
+    with pytest.raises(SnapshotValidationError, match="snapshot_id"):
+        repositorio.get("")
+
+
+def test_get_rechaza_payload_no_json(
+    entorno: tuple[sqlite3.Connection, SqliteSnapshotRepository, FakeClock],
+) -> None:
+    conexion, repositorio, _ = entorno
+    snapshot = _snapshot()
+    repositorio.add(snapshot)
+
+    conexion.execute("DROP TRIGGER snapshots_no_update")
+    conexion.execute(
+        "UPDATE snapshots SET payload = ? WHERE snapshot_id = ?",
+        ("{no-json", snapshot.snapshot_id),
+    )
+    conexion.commit()
+
+    with pytest.raises(SnapshotIntegrityError, match="payload"):
+        repositorio.get(snapshot.snapshot_id)
+
+
+def test_get_rechaza_payload_json_lista(
+    entorno: tuple[sqlite3.Connection, SqliteSnapshotRepository, FakeClock],
+) -> None:
+    conexion, repositorio, _ = entorno
+    snapshot = _snapshot()
+    repositorio.add(snapshot)
+
+    conexion.execute("DROP TRIGGER snapshots_no_update")
+    conexion.execute(
+        "UPDATE snapshots SET payload = ? WHERE snapshot_id = ?",
+        ("[1, 2, 3]", snapshot.snapshot_id),
+    )
+    conexion.commit()
+
+    with pytest.raises(SnapshotIntegrityError, match="payload"):
+        repositorio.get(snapshot.snapshot_id)
