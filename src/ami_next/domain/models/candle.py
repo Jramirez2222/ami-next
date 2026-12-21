@@ -1,30 +1,15 @@
-"""C-01 Candle: tipo estructural minimo.
-
-La semantica completa pertenece a F2. Reglas [PROPUESTA] sujetas a R-021 en lo
-relativo a canonicalizacion.
-"""
+"""C-01 Candle: vela OHLCV cerrada, inmutable y validable."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from ami_next.domain.errors import ValidationError
+from ami_next.domain.ohlcv import validate_ohlcv
 from ami_next.domain.temporal import require_utc
-
-_CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
-_PRICE_FIELDS = ("open", "high", "low", "close")
-
-
-def _require_decimal(value: Any, field: str) -> Decimal:
-    if type(value) is not Decimal:
-        raise ValidationError(f"{field}: se exige Decimal de tipo exacto")
-    if not value.is_finite():
-        raise ValidationError(f"{field}: Decimal no finito")
-    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,30 +40,15 @@ class Candle:
                 "available_at_utc no puede preceder a close_time_utc (anti-lookahead)"
             )
 
-        for field in _PRICE_FIELDS:
-            price = _require_decimal(getattr(self, field), field)
-            if price <= 0:
-                raise ValidationError(f"{field}: el precio debe ser > 0")
-
-        _require_decimal(self.volume, "volume")
-        if self.volume < 0:
-            raise ValidationError("volume: debe ser >= 0")
-
-        if self.high < max(self.open, self.close, self.low):
-            raise ValidationError("high incoherente con open/close/low")
-        if self.low > min(self.open, self.close, self.high):
-            raise ValidationError("low incoherente con open/close/high")
-
-        if type(self.currency) is not str or _CURRENCY_PATTERN.fullmatch(self.currency) is None:
-            raise ValidationError("currency: se exige ^[A-Z]{3}$ en ASCII")
-        if (
-            type(self.provider) is not str
-            or not self.provider
-            or self.provider.strip() != self.provider
-        ):
-            raise ValidationError(
-                "provider: str no vacio y sin espacios en los extremos"
-            )
+        validate_ohlcv(
+            open=self.open,
+            high=self.high,
+            low=self.low,
+            close=self.close,
+            volume=self.volume,
+            currency=self.currency,
+            provider=self.provider,
+        )
         if type(self.is_simulated) is not bool:
             raise ValidationError("is_simulated: se exige bool exacto")
 
