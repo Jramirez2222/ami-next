@@ -20,6 +20,12 @@ from ami_next.domain.errors import (
 )
 from ami_next.domain.freeze import deep_freeze
 from ami_next.domain.models.candle import Candle
+from ami_next.domain.models.open_candle import OpenCandle
+from ami_next.domain.models.preview import (
+    MarketPreview,
+    compose_preview_payload,
+    derive_preview_id,
+)
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
 from ami_next.domain.models.snapshot import (
@@ -238,6 +244,57 @@ class SnapshotFactory:
             content_hash=content_hash,
             contract_version=self._contract_version,
             metadata=frozen_metadata,
+        )
+
+    def build_preview(
+        self,
+        *,
+        symbol: str,
+        interval: str,
+        open_bar: OpenCandle,
+        as_of_utc: datetime,
+        ttl_seconds: int,
+    ) -> MarketPreview:
+        # 1. Tipos de entrada antes de componer.
+        if type(symbol) is not str:
+            raise SnapshotValidationError("symbol: se exige str de tipo exacto")
+        if type(open_bar) is not OpenCandle:
+            raise SnapshotValidationError(
+                "open_bar: se exige OpenCandle de tipo exacto"
+            )
+        if type(ttl_seconds) is not int:
+            raise SnapshotValidationError("ttl_seconds: se exige int de tipo exacto")
+        try:
+            require_utc(as_of_utc, "as_of_utc")
+        except ValidationError as exc:
+            raise SnapshotValidationError(str(exc)) from exc
+
+        # 2. Intervalo: forma y pertenencia al catalogo inyectado.
+        try:
+            Interval.parse(interval, self._interval_catalog)
+        except ValidationError as exc:
+            raise SnapshotValidationError(str(exc)) from exc
+
+        # 3. Identidad derivada del payload canonico.
+        payload = compose_preview_payload(
+            symbol=symbol,
+            interval=interval,
+            open_bar=open_bar,
+            as_of_utc=as_of_utc,
+            ttl_seconds=ttl_seconds,
+            is_preview=True,
+        )
+        preview_id = derive_preview_id(payload)
+
+        # 4. Las demas validaciones las aplica MarketPreview.
+        return MarketPreview(
+            preview_id=preview_id,
+            symbol=symbol,
+            interval=interval,
+            open_bar=open_bar,
+            as_of_utc=as_of_utc,
+            ttl_seconds=ttl_seconds,
+            is_preview=True,
         )
 
     @staticmethod

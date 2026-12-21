@@ -18,8 +18,11 @@ from ami_next.domain.errors import (
     ImmutabilityError,
     SnapshotIntegrityError,
     SnapshotValidationError,
+    ValidationError,
 )
 from ami_next.domain.models.candle import Candle
+from ami_next.domain.models.open_candle import OpenCandle
+from ami_next.domain.models.preview import MarketPreview
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
 from ami_next.domain.models.snapshot import MarketSnapshot
@@ -571,3 +574,79 @@ def test_rehydrate_metadata_decimal_vuelve_como_str_y_conserva_hash() -> None:
     assert reconstruido.metadata["precio"] == "1.10"
     assert reconstruido.content_hash == snapshot.content_hash
     assert reconstruido.recomputed_hash() == snapshot.content_hash
+
+
+# --- C-03 build_preview ---
+
+def _open_bar(**overrides: Any) -> OpenCandle:
+    datos: dict[str, Any] = {
+        "open_time_utc": _t(0),
+        "close_time_utc": _t(1),
+        "observed_at_utc": _t(0, 30),
+        "open": Decimal("100"),
+        "high": Decimal("105"),
+        "low": Decimal("99"),
+        "close": Decimal("103.5"),
+        "volume": Decimal("10"),
+        "currency": "USD",
+        "provider": "proveedor_prueba",
+        "is_simulated": False,
+        "is_preview": True,
+    }
+    datos.update(overrides)
+    return OpenCandle(**datos)
+
+
+def _build_preview(**overrides: Any) -> MarketPreview:
+    return _factory().build_preview(
+        symbol=overrides.get("symbol", "BTCUSDT"),
+        interval=overrides.get("interval", "1h"),
+        open_bar=overrides.get("open_bar", _open_bar()),
+        as_of_utc=overrides.get("as_of_utc", _t(0, 30)),
+        ttl_seconds=overrides.get("ttl_seconds", 60),
+    )
+
+
+def test_build_preview_devuelve_market_preview() -> None:
+    preview = _build_preview()
+
+    assert isinstance(preview, MarketPreview)
+    assert preview.symbol == "BTCUSDT"
+    assert preview.interval == "1h"
+    assert preview.preview_id.startswith("prev-")
+
+
+def test_build_preview_rechaza_interval_fuera_de_catalogo() -> None:
+    with pytest.raises(SnapshotValidationError):
+        _build_preview(interval="4h")
+
+
+def test_build_preview_tipos_incorrectos_dan_snapshot_validation_error() -> None:
+    with pytest.raises(SnapshotValidationError, match="symbol"):
+        _build_preview(symbol=123)
+    with pytest.raises(SnapshotValidationError, match="open_bar"):
+        _build_preview(open_bar="no-es-open-candle")
+    with pytest.raises(SnapshotValidationError, match="ttl_seconds"):
+        _build_preview(ttl_seconds=1.5)
+    with pytest.raises(SnapshotValidationError, match="ttl_seconds"):
+        _build_preview(ttl_seconds=True)
+    with pytest.raises(SnapshotValidationError, match="as_of_utc"):
+        _build_preview(as_of_utc="2026-01-01T00:30:00Z")
+
+
+def test_build_preview_dos_construcciones_equivalentes_mismo_preview_id() -> None:
+    uno = _build_preview()
+    dos = _build_preview()
+
+    assert uno.preview_id == dos.preview_id
+
+
+def test_build_preview_as_of_fuera_de_ventana_rechazado() -> None:
+    with pytest.raises(ValidationError, match="as_of_utc"):
+        _build_preview(as_of_utc=_t(1))
+
+
+def test_build_sigue_devolviendo_market_snapshot() -> None:
+    snapshot = _build()
+    assert isinstance(snapshot, MarketSnapshot)
+    assert not isinstance(snapshot, MarketPreview)
