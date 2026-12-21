@@ -450,7 +450,7 @@ def test_integridad_snapshot_id_alterado() -> None:
 # --- Metadata y canonicalizacion ---
 
 def test_metadata_con_float_rechazada() -> None:
-    with pytest.raises(CanonicalizationError):
+    with pytest.raises(SnapshotValidationError, match="metadata"):
         make_snapshot(metadata=deep_freeze({"x": 1.5}))
 
 
@@ -502,3 +502,46 @@ def test_payload_no_incluye_identidad() -> None:
     assert "snapshot_id" not in payload
     assert "content_hash" not in payload
     assert content_hash(payload) == make_snapshot().content_hash
+
+from enum import Enum as _Enum
+
+
+class _Color(_Enum):
+    RED = "red"
+
+
+def test_metadata_con_decimal_rechazada() -> None:
+    with pytest.raises(SnapshotValidationError, match="metadata"):
+        make_snapshot(metadata=deep_freeze({"v": Decimal("1")}))
+
+
+def test_metadata_con_datetime_rechazada() -> None:
+    with pytest.raises(SnapshotValidationError, match="metadata"):
+        make_snapshot(metadata=deep_freeze({"v": _t(0)}))
+
+
+def test_metadata_con_enum_rechazada() -> None:
+    with pytest.raises(SnapshotValidationError, match="metadata"):
+        make_snapshot(metadata=deep_freeze({"v": _Color.RED}))
+
+
+def test_metadata_con_bytes_rechazada() -> None:
+    with pytest.raises(SnapshotValidationError, match="metadata"):
+        make_snapshot(metadata=deep_freeze({"v": b"x"}))
+
+
+def test_metadata_nativa_anidada_aceptada() -> None:
+    metadata = deep_freeze({"s": "x", "i": 1, "b": True, "n": None, "t": ("a", 2), "m": {"k": "v"}})
+    snapshot = make_snapshot(metadata=metadata)
+    assert snapshot.metadata["s"] == "x"
+    assert snapshot.metadata["i"] == 1
+    assert snapshot.metadata["b"] is True
+    assert snapshot.metadata["n"] is None
+    assert snapshot.metadata["t"] == ("a", 2)
+    assert snapshot.metadata["m"] == MappingProxyType({"k": "v"})
+
+
+def test_metadata_str_y_int_no_colapsan_en_hash() -> None:
+    snap_str = make_snapshot(metadata=deep_freeze({"v": "1"}))
+    snap_int = make_snapshot(metadata=deep_freeze({"v": 1}))
+    assert snap_str.content_hash != snap_int.content_hash

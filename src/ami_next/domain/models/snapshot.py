@@ -17,7 +17,7 @@ from ami_next.domain.errors import (
     SnapshotIntegrityError,
     SnapshotValidationError,
 )
-from ami_next.domain.freeze import deep_freeze, is_frozen
+from ami_next.domain.freeze import deep_freeze, is_frozen, is_json_native
 from ami_next.domain.models.candle import Candle
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
@@ -193,7 +193,10 @@ class MarketSnapshot:
                 "contract_version: se exige SemVer MAJOR.MINOR.PATCH"
             )
 
-        # 12. Metadata congelada en profundidad.
+        # 12. Metadata congelada en profundidad y de tipos JSON nativos.
+        # Motivo: sin etiquetas de tipo, Decimal("1") y "1" colapsarian en la
+        # misma serializacion canonica; metadata es libre y por eso se restringe.
+        # El formato definitivo queda para R-021.
         if type(self.metadata) is not MappingProxyType:
             raise SnapshotValidationError(
                 "metadata: se exige MappingProxyType de tipo exacto"
@@ -201,6 +204,10 @@ class MarketSnapshot:
         if not is_frozen(self.metadata):
             raise SnapshotValidationError(
                 "metadata: debe estar congelada en profundidad"
+            )
+        if not is_json_native(self.metadata):
+            raise SnapshotValidationError(
+                "metadata: solo admite tipos JSON nativos (str, int, bool, None, tuple, MappingProxyType)"
             )
 
         # 12b. Copia propia: elimina cualquier alias mutable externo.

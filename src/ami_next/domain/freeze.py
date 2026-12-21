@@ -32,6 +32,32 @@ def deep_freeze(value: Any, *, _depth: int = 0) -> Any:
     return value
 
 
+def is_json_native(value: Any) -> bool:
+    """True solo para tipos JSON nativos congelados (exactos).
+
+    Motivo: sin etiquetas de tipo, Decimal("1") y "1" producirian la misma
+    serializacion canonica; los campos tipados del snapshot son inequivocos,
+    pero metadata es libre, por eso se restringe. El formato definitivo queda
+    para R-021.
+    """
+    if value is None:
+        return True
+    if type(value) is bool:
+        return True
+    if type(value) is int:
+        return True
+    if type(value) is str:
+        return True
+    if type(value) is tuple:
+        return all(is_json_native(item) for item in value)
+    if type(value) is MappingProxyType:
+        return all(
+            type(key) is str and is_json_native(item)
+            for key, item in value.items()
+        )
+    return False
+
+
 def is_frozen(value: Any) -> bool:
     """Indica si una estructura esta congelada en profundidad (R-033)."""
     if type(value) is MappingProxyType:

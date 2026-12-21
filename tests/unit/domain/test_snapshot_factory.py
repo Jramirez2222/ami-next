@@ -558,22 +558,9 @@ def test_rehydrate_rechaza_datetime_en_formato_distinto() -> None:
         )
 
 
-def test_rehydrate_metadata_decimal_vuelve_como_str_y_conserva_hash() -> None:
-    snapshot = _build(metadata={"precio": Decimal("1.10")})
-    payload = _payload_de_disco(snapshot)
-
-    assert payload["metadata"]["precio"] == "1.10"
-
-    reconstruido = SnapshotFactory.rehydrate(
-        payload,
-        snapshot_id=snapshot.snapshot_id,
-        content_hash=snapshot.content_hash,
-    )
-
-    assert type(reconstruido.metadata["precio"]) is str
-    assert reconstruido.metadata["precio"] == "1.10"
-    assert reconstruido.content_hash == snapshot.content_hash
-    assert reconstruido.recomputed_hash() == snapshot.content_hash
+def test_build_rechaza_metadata_con_decimal() -> None:
+    with pytest.raises(SnapshotValidationError, match="metadata"):
+        _build(metadata={"precio": Decimal("1.10")})
 
 
 # --- C-03 build_preview ---
@@ -678,3 +665,26 @@ def test_build_sigue_devolviendo_market_snapshot() -> None:
     snapshot = _build()
     assert isinstance(snapshot, MarketSnapshot)
     assert not isinstance(snapshot, MarketPreview)
+
+def test_round_trip_metadata_nativa_conserva_tipos_exactos() -> None:
+    metadata = {"s": "x", "i": 1, "b": True, "n": None, "t": ("a", 2), "m": {"k": "v"}}
+    snapshot = _build(metadata=metadata)
+    payload = _payload_de_disco(snapshot)
+
+    reconstruido = SnapshotFactory.rehydrate(
+        payload,
+        snapshot_id=snapshot.snapshot_id,
+        content_hash=snapshot.content_hash,
+    )
+
+    assert reconstruido.metadata["s"] == "x"
+    assert type(reconstruido.metadata["s"]) is str
+    assert reconstruido.metadata["i"] == 1
+    assert type(reconstruido.metadata["i"]) is int
+    assert reconstruido.metadata["b"] is True
+    assert type(reconstruido.metadata["b"]) is bool
+    assert reconstruido.metadata["n"] is None
+    assert reconstruido.metadata["t"] == ("a", 2)
+    assert type(reconstruido.metadata["t"]) is tuple
+    assert reconstruido.metadata["m"] == MappingProxyType({"k": "v"})
+    assert type(reconstruido.metadata["m"]) is MappingProxyType
