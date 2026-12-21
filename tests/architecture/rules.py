@@ -7,6 +7,9 @@ Violation con ruta, linea y motivo.
 from __future__ import annotations
 
 import ast
+import io
+import re
+import tokenize
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
@@ -590,4 +593,46 @@ def check_t32_market_snapshot_only_in_factory(
                         "MarketSnapshot solo puede construirse en SnapshotFactory",
                     )
                 )
+    return violations
+
+
+# --- T-34: higiene de comentarios TODO/FIXME/XXX/HACK ---
+
+_T34_MARKER_PATTERN = re.compile(r"\b(?:TODO|FIXME|XXX|HACK)\b")
+_T34_REFERENCE_PATTERN = re.compile(r"\b(D|R|G|DP|C|F)-(\d+|0xx)\b")
+
+
+def _t34_in_scope(path: str) -> bool:
+    normalized = path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    if normalized.startswith("ami-next/"):
+        normalized = normalized[len("ami-next/") :]
+    if normalized.startswith("tests/architecture/"):
+        return False
+    return normalized.startswith("src/") or normalized.startswith("tests/")
+
+
+def check_t34_todo_comments_have_reference(
+    sources: Mapping[str, str],
+) -> list[Violation]:
+    violations: list[Violation] = []
+    for path in sorted(sources):
+        if not _t34_in_scope(path):
+            continue
+        tokens = tokenize.generate_tokens(io.StringIO(sources[path]).readline)
+        for token in tokens:
+            if token.type != tokenize.COMMENT:
+                continue
+            if _T34_MARKER_PATTERN.search(token.string) is None:
+                continue
+            if _T34_REFERENCE_PATTERN.search(token.string) is not None:
+                continue
+            violations.append(
+                Violation(
+                    path,
+                    token.start[0],
+                    f"comentario sin referencia trazable: {token.string.strip()}",
+                )
+            )
     return violations
