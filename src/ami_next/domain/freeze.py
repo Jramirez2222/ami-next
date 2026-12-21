@@ -6,10 +6,13 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from ami_next.domain.errors import ImmutabilityError
+from ami_next.domain.limits import MAX_DEPTH
 
 
-def deep_freeze(value: Any) -> Any:
+def deep_freeze(value: Any, *, _depth: int = 0) -> Any:
     """Congela recursivamente: Mapping a MappingProxyType, list/tuple a tuple."""
+    if _depth > MAX_DEPTH:
+        raise ImmutabilityError(f"profundidad maxima excedida: {MAX_DEPTH}")
     if isinstance(value, Mapping):
         for key in value:
             if type(key) is not str:
@@ -18,10 +21,10 @@ def deep_freeze(value: Any) -> Any:
                 )
         # Copia propia: envolver el dict original dejaria un alias mutable.
         return MappingProxyType(
-            {key: deep_freeze(item) for key, item in value.items()}
+            {key: deep_freeze(item, _depth=_depth + 1) for key, item in value.items()}
         )
     if isinstance(value, (list, tuple)):
-        return tuple(deep_freeze(item) for item in value)
+        return tuple(deep_freeze(item, _depth=_depth + 1) for item in value)
     if isinstance(value, (set, frozenset)):
         raise ImmutabilityError(
             "set/frozenset prohibido en dominio: orden no determinista (G-13)"

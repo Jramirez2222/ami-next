@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 from types import MappingProxyType
+from typing import Any
 
 import pytest
 
@@ -169,3 +170,38 @@ def test_is_frozen_escalares_son_true() -> None:
 
 def test_is_frozen_proxy_con_clave_no_str_es_false() -> None:
     assert is_frozen(MappingProxyType({1: "a"})) is False
+
+
+def _nested_list(depth: int) -> list[Any]:
+    value: Any = "ok"
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def _nested_dict(depth: int) -> dict[str, Any]:
+    value: Any = "ok"
+    for _ in range(depth):
+        value = {"k": value}
+    return value
+
+
+def test_profundidad_10_aceptada_y_33_rechazada() -> None:
+    congelado = deep_freeze(_nested_list(10))
+    assert is_frozen(congelado) is True
+    with pytest.raises(ImmutabilityError, match="profundidad maxima"):
+        deep_freeze(_nested_list(33))
+
+
+def test_ciclo_lista_no_causa_recursion_error() -> None:
+    valor: list[Any] = []
+    valor.append(valor)
+    with pytest.raises(ImmutabilityError, match="profundidad maxima"):
+        deep_freeze(valor)
+
+
+def test_ciclo_dict_no_causa_recursion_error() -> None:
+    valor: dict[str, Any] = {}
+    valor["self"] = valor
+    with pytest.raises(ImmutabilityError, match="profundidad maxima"):
+        deep_freeze(valor)

@@ -10,6 +10,7 @@ from enum import Enum
 from typing import Any, Mapping
 
 from ami_next.domain.errors import CanonicalizationError
+from ami_next.domain.limits import MAX_DECIMAL_CHARS, MAX_DEPTH
 
 HASH_PREFIX = "ami-next.content.v1"
 
@@ -21,29 +22,52 @@ def _iso_utc(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def to_canonical(value: Any) -> Any:
+def _require_utf8_text(value: str, context: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise CanonicalizationError(f"{context}: texto no codificable en UTF-8") from exc
+    return value
+
+
+def to_canonical(value: Any, *, _depth: int = 0) -> Any:
     """Convierte un valor de dominio en su representacion canonica."""
+    if _depth > MAX_DEPTH:
+        raise CanonicalizationError(
+            f"profundidad maxima excedida: {MAX_DEPTH}"
+        )
     if isinstance(value, Mapping):
         for key in value:
             if type(key) is not str:
                 raise CanonicalizationError(
                     f"clave no-string en mapping: {type(key).__name__}"
                 )
-        return {key: to_canonical(value[key]) for key in sorted(value)}
+            _require_utf8_text(key, "clave")
+        return {
+            key: to_canonical(value[key], _depth=_depth + 1)
+            for key in sorted(value)
+        }
     if isinstance(value, (list, tuple)):
-        return [to_canonical(item) for item in value]
+        return [to_canonical(item, _depth=_depth + 1) for item in value]
     if isinstance(value, Enum):
-        return to_canonical(value.value)
+        return to_canonical(value.value, _depth=_depth + 1)
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise CanonicalizationError("Decimal no finito")
         # Politica explicita: no se normaliza la escala. Decimal("1.10") y
         # Decimal("1.1") producen representaciones y hashes DISTINTOS.
-        return format(value, "f")
+        text = format(value, "f")
+        if len(text) > MAX_DECIMAL_CHARS:
+            raise CanonicalizationError(
+                f"Decimal excede longitud maxima de {MAX_DECIMAL_CHARS} caracteres"
+            )
+        return text
     if isinstance(value, datetime):
         return _iso_utc(value)
-    if isinstance(value, bool) or value is None or isinstance(value, (int, str)):
+    if isinstance(value, bool) or value is None or isinstance(value, int):
         return value
+    if isinstance(value, str):
+        return _require_utf8_text(value, "valor")
     if isinstance(value, float):
         raise CanonicalizationError("float prohibido en dominio: usar Decimal (G-13)")
     raise CanonicalizationError(f"tipo no canonico: {type(value).__name__}")

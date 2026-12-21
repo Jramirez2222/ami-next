@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -190,6 +191,68 @@ def test_rechaza_clave_enum_que_hereda_de_str() -> None:
 
 def test_claves_str_normales_siguen_funcionando_incluso_anidadas() -> None:
     payload = {"a": {"b": [{"c": 1}]}}
-
+ 
     assert canonical_json(payload) == '{"a":{"b":[{"c":1}]}}'
     assert content_hash(payload) == content_hash({"a": {"b": [{"c": 1}]}})
+
+
+def _nested_list(depth: int) -> list[Any]:
+    value: Any = "ok"
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def _nested_dict(depth: int) -> dict[str, Any]:
+    value: Any = "ok"
+    for _ in range(depth):
+        value = {"k": value}
+    return value
+
+
+def test_profundidad_10_aceptada_y_33_rechazada() -> None:
+    assert to_canonical(_nested_list(10)) is not None
+    with pytest.raises(CanonicalizationError, match="profundidad maxima"):
+        to_canonical(_nested_list(33))
+
+
+def test_ciclo_lista_no_causa_recursion_error() -> None:
+    valor: list[Any] = []
+    valor.append(valor)
+    with pytest.raises(CanonicalizationError, match="profundidad maxima"):
+        to_canonical(valor)
+
+
+def test_ciclo_dict_no_causa_recursion_error() -> None:
+    valor: dict[str, Any] = {}
+    valor["self"] = valor
+    with pytest.raises(CanonicalizationError, match="profundidad maxima"):
+        to_canonical(valor)
+
+
+def test_surrogate_como_valor_rechazado() -> None:
+    with pytest.raises(CanonicalizationError, match="UTF-8"):
+        to_canonical("\ud800")
+
+
+def test_surrogate_como_clave_rechazado() -> None:
+    with pytest.raises(CanonicalizationError, match="UTF-8"):
+        to_canonical({"\ud800": "x"})
+
+
+def test_decimal_exponente_grande_rechazado() -> None:
+    with pytest.raises(CanonicalizationError, match="Decimal excede longitud maxima"):
+        to_canonical(Decimal("1E+100"))
+    with pytest.raises(CanonicalizationError, match="Decimal excede longitud maxima"):
+        to_canonical(Decimal("1E-100"))
+
+
+def test_decimales_validos_siguen_aceptados() -> None:
+    assert to_canonical(Decimal("1E-8")) == "0.00000001"
+    assert to_canonical(Decimal("123456789012345.12345678")) == "123456789012345.12345678"
+
+
+def test_content_hash_payload_normal_no_cambia() -> None:
+    assert content_hash({"a": 1, "b": [2, 3]}) == (
+        "sha256:f1b1acc7a00a774758e799f525760d7564fa27c340aa635b706c12266e58e025"
+    )
