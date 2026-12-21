@@ -287,15 +287,20 @@ class SnapshotFactory:
         preview_id = derive_preview_id(payload)
 
         # 4. Las demas validaciones las aplica MarketPreview.
-        return MarketPreview(
-            preview_id=preview_id,
-            symbol=symbol,
-            interval=interval,
-            open_bar=open_bar,
-            as_of_utc=as_of_utc,
-            ttl_seconds=ttl_seconds,
-            is_preview=True,
-        )
+        try:
+            return MarketPreview(
+                preview_id=preview_id,
+                symbol=symbol,
+                interval=interval,
+                open_bar=open_bar,
+                as_of_utc=as_of_utc,
+                ttl_seconds=ttl_seconds,
+                is_preview=True,
+            )
+        except ValidationError as exc:
+            if isinstance(exc, SnapshotValidationError):
+                raise
+            raise SnapshotValidationError(str(exc)) from exc
 
     @staticmethod
     def rehydrate(

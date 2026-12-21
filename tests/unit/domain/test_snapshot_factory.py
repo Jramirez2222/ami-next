@@ -642,8 +642,36 @@ def test_build_preview_dos_construcciones_equivalentes_mismo_preview_id() -> Non
 
 
 def test_build_preview_as_of_fuera_de_ventana_rechazado() -> None:
-    with pytest.raises(ValidationError, match="as_of_utc"):
+    with pytest.raises(SnapshotValidationError, match="as_of_utc") as exc_info:
         _build_preview(as_of_utc=_t(1))
+    assert type(exc_info.value) is SnapshotValidationError
+
+
+def test_build_preview_as_of_igual_a_close_time_rechazado() -> None:
+    with pytest.raises(SnapshotValidationError, match="as_of_utc") as exc_info:
+        _build_preview(as_of_utc=_t(1))
+    assert type(exc_info.value) is SnapshotValidationError
+
+
+def test_build_preview_as_of_antes_de_open_time_rechazado() -> None:
+    with pytest.raises(SnapshotValidationError, match="as_of_utc") as exc_info:
+        _build_preview(as_of_utc=datetime(2025, 12, 31, 23, 59, tzinfo=timezone.utc))
+    assert type(exc_info.value) is SnapshotValidationError
+
+
+def test_build_preview_observed_at_posterior_a_as_of_rechazado() -> None:
+    bar = _open_bar(observed_at_utc=_t(0, 45))
+    with pytest.raises(SnapshotValidationError, match="observed_at_utc") as exc_info:
+        _build_preview(open_bar=bar, as_of_utc=_t(0, 30))
+    assert type(exc_info.value) is SnapshotValidationError
+
+
+def test_build_preview_error_de_ventana_conserva_causa_original() -> None:
+    with pytest.raises(SnapshotValidationError) as exc_info:
+        _build_preview(as_of_utc=_t(1))
+    assert exc_info.value.__cause__ is not None
+    assert isinstance(exc_info.value.__cause__, ValidationError)
+    assert not isinstance(exc_info.value.__cause__, SnapshotValidationError)
 
 
 def test_build_sigue_devolviendo_market_snapshot() -> None:
