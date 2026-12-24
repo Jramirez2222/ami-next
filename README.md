@@ -116,6 +116,10 @@ Notas:
 - `Provenance` y `QualityReport` son minimos estructurales de F1 y no implementan la semantica completa de C-05/C-04 del documento 06.
 - `MarketPreview` no es `MarketSnapshot`, no hereda de el y no se persiste por `SnapshotRepository`.
 
+### Convenciones
+
+- Cierre de vela (C-01): `close_time_utc = open_time_utc + intervalo` (límite exclusivo). Una vela está cerrada cuando `close_time_utc <= ahora`. El proveedor convierte el cierre de su API sumando lo necesario.
+
 ## 5. Como ejecutar pruebas (Windows / PowerShell)
 
 Crear entorno virtual (una vez):

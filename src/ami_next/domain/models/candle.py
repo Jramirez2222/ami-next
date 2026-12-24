@@ -1,4 +1,10 @@
-"""C-01 Candle: vela OHLCV cerrada, inmutable y validable."""
+"""C-01 Candle: vela OHLCV cerrada, inmutable y validable.
+
+Convencion de cierre (documentada, sin cambio de comportamiento):
+- close_time_utc = open_time_utc + intervalo (limite exclusivo).
+- Una vela esta cerrada cuando close_time_utc <= ahora.
+- El proveedor convierte el cierre de su API sumando lo necesario.
+"""
 
 from __future__ import annotations
 
