@@ -14,6 +14,7 @@ from typing import Any, Iterable, Mapping
 from ami_next.domain import canonical
 from ami_next.domain.errors import (
     CanonicalizationError,
+    NoData,
     SnapshotIntegrityError,
     SnapshotValidationError,
     ValidationError,
@@ -155,7 +156,7 @@ class SnapshotFactory:
         # 1. Materializar y comprobar elementos antes de ordenar.
         items = tuple(bars)
         if not items:
-            raise SnapshotValidationError("bars: no puede estar vacio")
+            raise NoData("bars: no puede estar vacio")
         for item in items:
             if type(item) is not Candle:
                 raise SnapshotValidationError(

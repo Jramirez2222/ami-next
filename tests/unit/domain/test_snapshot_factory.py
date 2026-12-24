@@ -688,3 +688,10 @@ def test_round_trip_metadata_nativa_conserva_tipos_exactos() -> None:
     assert type(reconstruido.metadata["t"]) is tuple
     assert reconstruido.metadata["m"] == MappingProxyType({"k": "v"})
     assert type(reconstruido.metadata["m"]) is MappingProxyType
+
+def test_build_rechaza_bars_vacio_como_nodata() -> None:
+    from ami_next.domain.errors import NoData
+
+    with pytest.raises(NoData, match="bars: no puede estar vacio") as exc:
+        _build(bars=())
+    assert isinstance(exc.value, SnapshotValidationError)

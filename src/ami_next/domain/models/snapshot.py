@@ -14,7 +14,10 @@ from typing import Any, Mapping
 
 from ami_next.domain import canonical
 from ami_next.domain.errors import (
+    LookaheadViolation,
+    NoData,
     SnapshotIntegrityError,
+    SnapshotNotClosed,
     SnapshotValidationError,
 )
 from ami_next.domain.freeze import deep_freeze, is_frozen, is_json_native
@@ -117,7 +120,7 @@ class MarketSnapshot:
         if type(self.bars) is not tuple:
             raise SnapshotValidationError("bars: se exige tuple de tipo exacto")
         if not self.bars:
-            raise SnapshotValidationError("bars: no puede estar vacio")
+            raise NoData("bars: no puede estar vacio")
         for bar in self.bars:
             if type(bar) is not Candle:
                 raise SnapshotValidationError(
@@ -173,11 +176,11 @@ class MarketSnapshot:
         # 9. Anti-lookahead: nada posterior a as_of_utc.
         for bar in self.bars:
             if bar.close_time_utc > self.as_of_utc:
-                raise SnapshotValidationError(
+                raise SnapshotNotClosed(
                     "bars: vela cerrada despues de as_of_utc"
                 )
             if bar.available_at_utc > self.as_of_utc:
-                raise SnapshotValidationError(
+                raise LookaheadViolation(
                     "bars: dato no disponible en as_of_utc (anti-lookahead)"
                 )
 

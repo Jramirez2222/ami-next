@@ -1,4 +1,4 @@
-"""Pruebas de C-02 MarketSnapshot (identidad verificada)."""
+﻿"""Pruebas de C-02 MarketSnapshot (identidad verificada)."""
 
 from __future__ import annotations
 
@@ -545,3 +545,28 @@ def test_metadata_str_y_int_no_colapsan_en_hash() -> None:
     snap_str = make_snapshot(metadata=deep_freeze({"v": "1"}))
     snap_int = make_snapshot(metadata=deep_freeze({"v": 1}))
     assert snap_str.content_hash != snap_int.content_hash
+
+def test_error_bars_vacio_es_nodata_y_snapshot_validation_error() -> None:
+    from ami_next.domain.errors import NoData
+
+    with pytest.raises(NoData, match="bars: no puede estar vacio") as exc:
+        make_snapshot(bars=())
+    assert isinstance(exc.value, SnapshotValidationError)
+
+
+def test_error_vela_no_cerrada_es_snapshot_not_closed() -> None:
+    from ami_next.domain.errors import SnapshotNotClosed
+
+    barras = (_vela(_t(0), _t(1)),)
+    with pytest.raises(SnapshotNotClosed, match="bars: vela cerrada despues de as_of_utc") as exc:
+        make_snapshot(bars=barras, as_of_utc=_t(0, 30))
+    assert isinstance(exc.value, SnapshotValidationError)
+
+
+def test_error_available_at_futuro_es_lookahead_violation() -> None:
+    from ami_next.domain.errors import LookaheadViolation
+
+    barras = (_vela(_t(0), _t(1), available_at=_t(4)),)
+    with pytest.raises(LookaheadViolation, match="bars: dato no disponible en as_of_utc \\(anti-lookahead\\)") as exc:
+        make_snapshot(bars=barras, as_of_utc=_t(3))
+    assert isinstance(exc.value, SnapshotValidationError)
