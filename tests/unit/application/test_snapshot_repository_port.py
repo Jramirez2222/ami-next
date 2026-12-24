@@ -68,6 +68,26 @@ def _t(hora: int, minuto: int = 0) -> datetime:
     return datetime(2026, 1, 1, hora, minuto, tzinfo=timezone.utc)
 
 
+def _provenance() -> Provenance:
+    return Provenance(
+        source_type="observed",
+        provider="proveedor_prueba",
+        license="licencia_prueba",
+        fetched_at_utc=_t(2),
+        is_simulated=False,
+    )
+
+
+def _quality() -> QualityReport:
+    return QualityReport(
+        quality_status="ok",
+        staleness_minutes=5,
+        bars_used=1,
+        provenance=_provenance(),
+        is_simulated=False,
+    )
+
+
 def _snapshot() -> MarketSnapshot:
     vela = Candle(
         open_time_utc=_t(0),
@@ -91,8 +111,8 @@ def _snapshot() -> MarketSnapshot:
         interval="1h",
         bars=(vela,),
         provider="proveedor_prueba",
-        provenance=Provenance("observed", "proveedor_prueba"),
-        quality=QualityReport("ok", 1, 5, False),
+        provenance=_provenance(),
+        quality=_quality(),
         as_of_utc=_t(3),
         ingested_at_utc=_t(2, 5),
         is_simulated=False,

@@ -85,18 +85,49 @@ def _barras() -> tuple[Candle, ...]:
     )
 
 
+def _provenance(*, is_simulated: bool = False, provider: str = "proveedor_prueba") -> Provenance:
+    return Provenance(
+        source_type="simulated" if is_simulated else "observed",
+        provider=provider,
+        license="licencia_prueba",
+        fetched_at_utc=_t(2),
+        is_simulated=is_simulated,
+    )
+
+
+def _quality(
+    *,
+    is_simulated: bool = False,
+    provider: str = "proveedor_prueba",
+    status: str = "ok",
+) -> QualityReport:
+    return QualityReport(
+        quality_status=status,
+        staleness_minutes=5,
+        bars_used=2,
+        provenance=_provenance(is_simulated=is_simulated, provider=provider),
+        is_simulated=is_simulated,
+    )
+
+
 def make_snapshot(**overrides: Any) -> MarketSnapshot:
     barras = overrides.get("bars", _barras())
     symbol = overrides.get("symbol", "BTCUSDT")
     interval = overrides.get("interval", "1h")
     provider = overrides.get("provider", "proveedor_prueba")
+    is_simulated = overrides.get("is_simulated", False)
+    safe_simulated = is_simulated if type(is_simulated) is bool else False
+    safe_provider = provider if type(provider) is str else "proveedor_prueba"
     provenance = overrides.get(
-        "provenance", Provenance("observed", "proveedor_prueba")
+        "provenance",
+        _provenance(is_simulated=safe_simulated, provider=safe_provider),
     )
-    quality = overrides.get("quality", QualityReport("ok", 2, 5, False))
+    quality = overrides.get(
+        "quality",
+        _quality(is_simulated=safe_simulated, provider=safe_provider),
+    )
     as_of = overrides.get("as_of_utc", _t(3))
     ingested = overrides.get("ingested_at_utc", _t(2, 5))
-    is_simulated = overrides.get("is_simulated", False)
     contract_version = overrides.get("contract_version", "0.1.0")
     metadata = overrides.get("metadata", MappingProxyType({}))
 

@@ -173,6 +173,28 @@ class MarketSnapshot:
                 "market_ts_utc debe coincidir con el cierre de la ultima vela"
             )
 
+        # 8b. Coherencia de procedencia/calidad/simulacion (reglas cruzadas).
+        if self.provenance.provider != self.provider:
+            raise SnapshotValidationError(
+                "provenance.provider debe coincidir con el provider del snapshot"
+            )
+        if self.quality.provenance != self.provenance:
+            raise SnapshotValidationError(
+                "quality.provenance debe coincidir con provenance"
+            )
+        if self.provenance.is_simulated != self.is_simulated:
+            raise SnapshotValidationError(
+                "provenance.is_simulated debe coincidir con is_simulated"
+            )
+        if self.quality.is_simulated != self.is_simulated:
+            raise SnapshotValidationError(
+                "quality.is_simulated debe coincidir con is_simulated"
+            )
+        if self.provenance.fetched_at_utc > self.ingested_at_utc:
+            raise SnapshotValidationError(
+                "provenance.fetched_at_utc no puede ser posterior a ingested_at_utc"
+            )
+
         # 9. Anti-lookahead: nada posterior a as_of_utc.
         for bar in self.bars:
             if bar.close_time_utc > self.as_of_utc:

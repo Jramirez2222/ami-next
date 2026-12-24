@@ -76,6 +76,26 @@ def _vela(
     )
 
 
+def _provenance() -> Provenance:
+    return Provenance(
+        source_type="observed",
+        provider="proveedor_prueba",
+        license="licencia_prueba",
+        fetched_at_utc=_t(2),
+        is_simulated=False,
+    )
+
+
+def _quality() -> QualityReport:
+    return QualityReport(
+        quality_status="ok",
+        staleness_minutes=5,
+        bars_used=2,
+        provenance=_provenance(),
+        is_simulated=False,
+    )
+
+
 def _snapshot(
     *,
     symbol: str = "BTCUSDT",
@@ -103,8 +123,8 @@ def _snapshot(
         interval="1h",
         bars=barras,
         provider="proveedor_prueba",
-        provenance=Provenance("observed", "proveedor_prueba"),
-        quality=QualityReport("ok", 2, 5, False),
+        provenance=_provenance(),
+        quality=_quality(),
         as_of_utc=_t(3),
         ingested_at_utc=_t(2, 5),
         is_simulated=False,
@@ -453,3 +473,48 @@ def test_get_rechaza_payload_json_lista(
 
     with pytest.raises(SnapshotIntegrityError, match="payload"):
         repositorio.get(snapshot.snapshot_id)
+
+def test_round_trip_con_calidad_y_provenance_nuevos(
+    entorno: tuple[sqlite3.Connection, SqliteSnapshotRepository, FakeClock],
+) -> None:
+    _, repositorio, _ = entorno
+    provenance = Provenance(
+        source_type="derived",
+        provider="proveedor_prueba",
+        license="licencia_prueba",
+        fetched_at_utc=_t(2),
+        is_simulated=False,
+    )
+    quality = QualityReport(
+        quality_status="delayed",
+        staleness_minutes=5,
+        bars_used=2,
+        provenance=provenance,
+        is_simulated=False,
+        gaps_detected=1,
+        duplicates_removed=0,
+        limitations=("gap",),
+    )
+    snapshot = SnapshotFactory(
+        contract_version="0.1.0",
+        interval_catalog=IntervalCatalog(("1h", "1d")),
+    ).build(
+        symbol="BTCUSDT",
+        interval="1h",
+        bars=(
+            _vela(_t(0), _t(1), close="103.5", volume="10.00"),
+            _vela(_t(1), _t(2), open_="103.5", high="106", low="102", close="104", volume="12.25"),
+        ),
+        provider="proveedor_prueba",
+        provenance=provenance,
+        quality=quality,
+        as_of_utc=_t(3),
+        ingested_at_utc=_t(2, 5),
+        is_simulated=False,
+    )
+    repositorio.add(snapshot)
+    recuperado = repositorio.get(snapshot.snapshot_id)
+    assert recuperado is not None
+    assert recuperado.provenance == provenance
+    assert recuperado.quality == quality
+    assert recuperado.quality.limitations == ("gap",)

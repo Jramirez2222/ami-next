@@ -78,13 +78,27 @@ def _snapshot() -> MarketSnapshot:
     factory = SnapshotFactory(
         contract_version="0.1.0", interval_catalog=IntervalCatalog(("1h",))
     )
+    provenance = Provenance(
+        source_type="observed",
+        provider="proveedor_prueba",
+        license="licencia_prueba",
+        fetched_at_utc=_t(2),
+        is_simulated=False,
+    )
+    quality = QualityReport(
+        quality_status="ok",
+        staleness_minutes=5,
+        bars_used=1,
+        provenance=provenance,
+        is_simulated=False,
+    )
     return factory.build(
         symbol="BTCUSDT",
         interval="1h",
         bars=(vela,),
         provider="proveedor_prueba",
-        provenance=Provenance("observed", "proveedor_prueba"),
-        quality=QualityReport("ok", 1, 5, False),
+        provenance=provenance,
+        quality=quality,
         as_of_utc=_t(3),
         ingested_at_utc=_t(2, 5),
         is_simulated=False,

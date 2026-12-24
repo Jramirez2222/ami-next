@@ -93,19 +93,53 @@ def _factory() -> SnapshotFactory:
     return SnapshotFactory(contract_version="0.1.0", interval_catalog=CATALOGO)
 
 
+def _provenance(*, is_simulated: bool = False, provider: str = "proveedor_prueba") -> Provenance:
+    return Provenance(
+        source_type="simulated" if is_simulated else "observed",
+        provider=provider,
+        license="licencia_prueba",
+        fetched_at_utc=_t(2),
+        is_simulated=is_simulated,
+    )
+
+
+def _quality(
+    *,
+    is_simulated: bool = False,
+    provider: str = "proveedor_prueba",
+    status: str = "ok",
+    bars_used: int = 2,
+    staleness_minutes: int = 5,
+) -> QualityReport:
+    return QualityReport(
+        quality_status=status,
+        staleness_minutes=staleness_minutes,
+        bars_used=bars_used,
+        provenance=_provenance(is_simulated=is_simulated, provider=provider),
+        is_simulated=is_simulated,
+    )
+
+
 def _build(**overrides: Any) -> MarketSnapshot:
+    provider = overrides.get("provider", "proveedor_prueba")
+    is_simulated = overrides.get("is_simulated", False)
+    safe_simulated = is_simulated if type(is_simulated) is bool else False
+    safe_provider = provider if type(provider) is str else "proveedor_prueba"
+    provenance = overrides.get("provenance", _provenance(is_simulated=safe_simulated, provider=safe_provider))
+    quality = overrides.get(
+        "quality",
+        _quality(is_simulated=safe_simulated, provider=safe_provider),
+    )
     return _factory().build(
         symbol=overrides.get("symbol", "BTCUSDT"),
         interval=overrides.get("interval", "1h"),
         bars=overrides.get("bars", _barras()),
-        provider=overrides.get("provider", "proveedor_prueba"),
-        provenance=overrides.get(
-            "provenance", Provenance("observed", "proveedor_prueba")
-        ),
-        quality=overrides.get("quality", QualityReport("ok", 2, 5, False)),
+        provider=provider,
+        provenance=provenance,
+        quality=quality,
         as_of_utc=overrides.get("as_of_utc", _t(3)),
         ingested_at_utc=overrides.get("ingested_at_utc", _t(2, 5)),
-        is_simulated=overrides.get("is_simulated", False),
+        is_simulated=is_simulated,
         metadata=overrides.get("metadata", None),
     )
 
@@ -270,21 +304,47 @@ def test_rechaza_mezcla_simulado_real() -> None:
 # --- Reglas cruzadas (D-0xx pendiente) ---
 
 def test_rechaza_quality_is_simulated_distinto() -> None:
+    # Motivo de cambio: QualityReport ahora incluye provenance y orden de campos nuevo;
+    # la regla cruzada vive en MarketSnapshot.
+    provenance = _provenance(is_simulated=False, provider="proveedor_prueba")
+    quality = QualityReport(
+        quality_status="ok",
+        staleness_minutes=5,
+        bars_used=2,
+        provenance=provenance,
+        is_simulated=True,
+        gaps_detected=None,
+        duplicates_removed=None,
+        limitations=(),
+    )
     with pytest.raises(SnapshotValidationError, match="quality.is_simulated"):
-        _build(quality=QualityReport("ok", 2, 5, True))
+        _build(provenance=provenance, quality=quality, is_simulated=False)
 
 
-def test_rechaza_provenance_simulated_con_is_simulated_false() -> None:
-    with pytest.raises(SnapshotValidationError, match="provenance.kind"):
-        _build(provenance=Provenance("simulated", "fixture"))
-
-
-def test_rechaza_provenance_no_simulated_con_is_simulated_true() -> None:
-    with pytest.raises(SnapshotValidationError, match="provenance.kind"):
+def test_rechaza_provenance_is_simulated_distinto_del_snapshot() -> None:
+    # Motivo de cambio: la regla P-03 se movio a MarketSnapshot y Provenance
+    # ya no permite source_type/is_simulated inconsistentes internamente.
+    provenance = _provenance(is_simulated=False, provider="proveedor_prueba")
+    quality = QualityReport(
+        quality_status="ok",
+        staleness_minutes=5,
+        bars_used=2,
+        provenance=provenance,
+        is_simulated=False,
+        gaps_detected=None,
+        duplicates_removed=None,
+        limitations=(),
+    )
+    barras = (
+        _vela(_t(0), _t(1), is_simulated=True),
+        _vela(_t(1), _t(2), is_simulated=True),
+    )
+    with pytest.raises(SnapshotValidationError, match="provenance.is_simulated"):
         _build(
+            bars=barras,
             is_simulated=True,
-            provenance=Provenance("observed", "proveedor_prueba"),
-            quality=QualityReport("ok", 2, 5, True),
+            provenance=provenance,
+            quality=quality,
         )
 
 
@@ -402,8 +462,13 @@ def test_rechaza_is_simulated_no_bool_con_provenance_observed() -> None:
 
 
 def test_rechaza_is_simulated_no_bool_con_provenance_simulated_por_tipo() -> None:
+    # Motivo de cambio: Provenance ahora exige firma completa (source_type/provider/license/fetched_at_utc/is_simulated).
     with pytest.raises(SnapshotValidationError, match="is_simulated"):
-        _build(is_simulated=1, provenance=Provenance("simulated", "fixture"))
+        _build(
+            is_simulated=1,
+            provenance=_provenance(is_simulated=True),
+            quality=_quality(is_simulated=True),
+        )
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,7 @@ from typing import Any, Iterable, Mapping
 from ami_next.domain import canonical
 from ami_next.domain.errors import (
     CanonicalizationError,
+    InsufficientQuality,
     NoData,
     SnapshotIntegrityError,
     SnapshotValidationError,
@@ -69,12 +70,22 @@ _CANDLE_KEYS = (
     "provider",
     "is_simulated",
 )
-_PROVENANCE_KEYS = ("kind", "source", "license_ref")
+_PROVENANCE_KEYS = (
+    "source_type",
+    "provider",
+    "license",
+    "fetched_at_utc",
+    "is_simulated",
+)
 _QUALITY_KEYS = (
     "quality_status",
-    "bars_used",
     "staleness_minutes",
+    "bars_used",
+    "provenance",
     "is_simulated",
+    "gaps_detected",
+    "duplicates_removed",
+    "limitations",
 )
 
 
@@ -120,6 +131,18 @@ def _parse_payload_decimal(value: Any, field: str) -> Decimal:
             f"{field}: representacion decimal no canonica"
         )
     return number
+
+
+def _parse_payload_int(value: Any, field: str) -> int:
+    if type(value) is not int:
+        raise SnapshotIntegrityError(f"{field}: se exige int de tipo exacto")
+    return value
+
+
+def _parse_payload_optional_int(value: Any, field: str) -> int | None:
+    if value is None:
+        return None
+    return _parse_payload_int(value, field)
 
 
 class SnapshotFactory:
@@ -195,15 +218,10 @@ class SnapshotFactory:
         except ValidationError as exc:
             raise SnapshotValidationError(str(exc)) from exc
 
-        # 4. Reglas cruzadas [PROPUESTA, decision D-0xx pendiente].
-        # Los tipos ya estan garantizados por el bloque 3b.
-        if quality.is_simulated != is_simulated:
-            raise SnapshotValidationError(
-                "quality.is_simulated debe coincidir con is_simulated"
-            )
-        if (provenance.kind == "simulated") != (is_simulated is True):
-            raise SnapshotValidationError(
-                "provenance.kind simulated debe coincidir con is_simulated"
+        # 4. Calidad insuficiente: error/unknown no producen snapshot oficial.
+        if quality.quality_status in ("error", "unknown"):
+            raise InsufficientQuality(
+                "quality.quality_status no permite construir snapshot oficial"
             )
 
         # 5. Orden determinista por open_time_utc.
@@ -374,11 +392,58 @@ class SnapshotFactory:
         raw_provenance = _require_exact_keys(
             raw_payload["provenance"], _PROVENANCE_KEYS, "provenance"
         )
-        provenance = Provenance(**dict(raw_provenance))
+        provenance = Provenance(
+            source_type=raw_provenance["source_type"],
+            provider=raw_provenance["provider"],
+            license=raw_provenance["license"],
+            fetched_at_utc=_parse_payload_datetime(
+                raw_provenance["fetched_at_utc"], "provenance.fetched_at_utc"
+            ),
+            is_simulated=raw_provenance["is_simulated"],
+        )
+
         raw_quality = _require_exact_keys(
             raw_payload["quality"], _QUALITY_KEYS, "quality"
         )
-        quality = QualityReport(**dict(raw_quality))
+        raw_quality_provenance = _require_exact_keys(
+            raw_quality["provenance"], _PROVENANCE_KEYS, "quality.provenance"
+        )
+        quality_provenance = Provenance(
+            source_type=raw_quality_provenance["source_type"],
+            provider=raw_quality_provenance["provider"],
+            license=raw_quality_provenance["license"],
+            fetched_at_utc=_parse_payload_datetime(
+                raw_quality_provenance["fetched_at_utc"],
+                "quality.provenance.fetched_at_utc",
+            ),
+            is_simulated=raw_quality_provenance["is_simulated"],
+        )
+        if quality_provenance != provenance:
+            raise SnapshotIntegrityError(
+                "quality.provenance debe coincidir con provenance"
+            )
+
+        raw_limitations = raw_quality["limitations"]
+        if not isinstance(raw_limitations, list):
+            raise SnapshotIntegrityError("quality.limitations: se exige lista")
+        limitations = tuple(raw_limitations)
+
+        quality = QualityReport(
+            quality_status=raw_quality["quality_status"],
+            staleness_minutes=_parse_payload_int(
+                raw_quality["staleness_minutes"], "quality.staleness_minutes"
+            ),
+            bars_used=_parse_payload_int(raw_quality["bars_used"], "quality.bars_used"),
+            provenance=quality_provenance,
+            is_simulated=raw_quality["is_simulated"],
+            gaps_detected=_parse_payload_optional_int(
+                raw_quality["gaps_detected"], "quality.gaps_detected"
+            ),
+            duplicates_removed=_parse_payload_optional_int(
+                raw_quality["duplicates_removed"], "quality.duplicates_removed"
+            ),
+            limitations=limitations,
+        )
         metadata = deep_freeze(raw_payload["metadata"])
 
         # 4. Construccion directa. D-0xx pendiente: no se valida el intervalo
