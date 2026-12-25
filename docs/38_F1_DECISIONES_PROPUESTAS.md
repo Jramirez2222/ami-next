@@ -1,10 +1,10 @@
-# AMI NEXT F1 — Borrador de decisiones propuestas (P-01 a P-15)
+# AMI NEXT F1 — Borrador de decisiones propuestas (P-01 a P-18)
 
-Estado: **BORRADOR / SIN FIRMAR**. Fecha: 2026-12-22. Condicionado al cierre de F0.
+Estado: **BORRADOR / SIN FIRMAR**. Fecha: 2026-12-24. Condicionado al cierre de F0.
 
 Este borrador no registra nada en el Log 20, no modifica los documentos 06, 20, 28, 29, 30 ni 31, y no autoriza más código que el ya escrito. Las etiquetas P-xx son provisionales: los D-0xx definitivos los asigna el Log 20 al firmarse (no se usan D-026 a D-035, reservados a su plantilla).
 
-## 1. Estado de F1 al 2026-12-22
+## 1. Estado de F1 al 2026-12-24
 
 | Paso | Contenido | Estado |
 | --- | --- | --- |
@@ -21,19 +21,20 @@ Este borrador no registra nada en el Log 20, no modifica los documentos 06, 20, 
 | 11 | Pruebas de arquitectura T-27 a T-34, T-X1 y T-X2 | Hecho (`d70d9ef`, `9d3fa1d`, `41c82db`) |
 | 12a | `schema.sql` como dato del paquete, `build_preview` con error único, README | Hecho (hasta `f4853d5`) |
 | 12b | Límites del hash canónico, `metadata` solo JSON nativo, validación del repositorio | Hecho (`b07217f`, `793b67d`, `bb7119b`, `602e8f3`) |
-| 12c | VersionRegistry, Log 20 y Acta de F1 | Pendiente: requiere la firma de la propietaria |
+| 12c | Alineación de C-04 y C-05 con el contrato 06, errores con nombre y convención de cierre de vela | Hecho (`a0785de`, `64ec5b4`, `2a02ab4`, hashes de este repositorio) |
+| 12d | VersionRegistry, Log 20 y Acta de F1 | Pendiente: requiere la firma de la propietaria |
 
 Los hashes de esta tabla son los del repositorio original de AMI v1. En este repositorio (`ami-next`, rama `main`) la historia es la misma, con los mismos 37 commits en el mismo orden, pero con otros hashes; por ejemplo, el último commit (`602e8f3` en v1) es `4f7a50b` aquí.
 
-Suite actual: **609 pruebas en verde**, comprobadas el 2026-12-22 sobre una copia limpia del repositorio nuevo.
+Suite actual: **660 pruebas en verde**, comprobadas el 2026-12-24 en el repositorio nuevo.
 
 ## 2. Decisiones propuestas
 
 | ID | Decisión propuesta | Motivo | Alternativa |
 | --- | --- | --- | --- |
-| P-01 | F1 implementa C-01 (`Candle`), C-04 (`QualityReport`) y C-05 (`Provenance`) como tipos propios cuyos campos difieren de los del documento 06. `Provenance` usa kind, source y license_ref (06: source_type, provider, license, fetched_at_utc, is_simulated). `QualityReport` usa quality_status, bars_used, staleness_minutes e is_simulated (06 añade provenance, gaps_detected, duplicates_removed y limitations, y define los estados delayed, error y anomaly; el código usa degraded). | C-02 los contiene y 06 §6 los sitúa en F2 (brecha de §2.3). Es una desviación del contrato y exige decisión registrada (AC-F1-11). | Alinear los campos con 06 ahora, o registrar la desviación y alinearlos en F2. |
+| P-01 | F1 alinea C-04 (`QualityReport`) y C-05 (`Provenance`) con el contrato del documento 06. `Provenance`: source_type (observed, simulated, derived, hypothesis o imported), provider, license (obligatoria), fetched_at_utc e is_simulated. `QualityReport`: los siete estados del contrato (ok, delayed, stale, insufficient, error, unknown y anomaly; ya no existe degraded), staleness_minutes, bars_used, provenance anidada, is_simulated y los opcionales gaps_detected, duplicates_removed y limitations. | La auditoría de F1 mostró que los tipos iniciales diferían del contrato. F2 produce estos informes y corregirlos antes es barato: no hay snapshots persistidos reales. | Mantener los tipos propios y registrar la desviación. |
 | P-02 | `SnapshotFactory` (CMP-34) vive en `domain/services/`. | La factory es pura y G-07 prohíbe dependencias del dominio hacia infraestructura. | Mantener `engines/snapshot` como dice el documento 04. |
-| P-03 | Reglas cruzadas de la factory: `quality.is_simulated == is_simulated`, y `provenance.kind == "simulated"` si y solo si `is_simulated`. | Evita snapshots que se contradicen. | Dejarlas a F2. |
+| P-03 | Las reglas cruzadas viven una sola vez en `MarketSnapshot`: `provenance.provider` igual al proveedor del snapshot, `quality.provenance` igual a `provenance`, `is_simulated` igual en snapshot, procedencia y calidad, y `fetched_at_utc` no posterior a `ingested_at_utc`. `Provenance` exige `source_type == "simulated"` si y solo si `is_simulated`. La factory rechaza calidad `error` y `unknown`. | Evita snapshots que se contradicen y cumple el documento 07 §2.3. | Repartir las reglas entre la factory y el snapshot. |
 | P-04 | `SnapshotFactory.rehydrate` reconstruye desde el payload guardado, verifica el hash antes y no revalida el intervalo contra el catálogo. `infrastructure/` puede importar `snapshot_factory`, solo para eso (excepción de T-29). | El documento original no definía `_rebuild_snapshot`; así T-32 se mantiene. | Mover `rehydrate` a `domain/models`. |
 | P-05 | `DuplicateSnapshotError` vive en `application/ports/`. | La infraestructura puede importar de `application`, pero no al revés. | Ponerla en `domain/errors.py`. |
 | P-06 | `pytest` 9.2.0 como dependencia de desarrollo, en un entorno virtual dentro del repositorio. | Las pruebas lo necesitan y G-24 exige decisión para toda dependencia. | Usar solo `unittest`. |
@@ -46,6 +47,9 @@ Suite actual: **609 pruebas en verde**, comprobadas el 2026-12-22 sobre una copi
 | P-13 | El repositorio rechaza con `SnapshotValidationError` todo objeto que no sea `MarketSnapshot`, antes de escribir. | Una preview no debe persistirse como snapshot confirmado. | Una tabla o caché aparte para previews. |
 | P-14 | `metadata` solo admite tipos nativos de JSON: texto, enteros, booleanos, `None`, tuplas y mapas. `Decimal`, `datetime`, `Enum`, `float` y `bytes` se rechazan. | Sin etiquetas de tipo, `Decimal("1")` y `"1"` se serializan igual y colisionan en el hash. | Etiquetas de tipo en el formato canónico (R-021). |
 | P-15 | Límites del hash canónico: profundidad máxima 32 y representación decimal de hasta 80 caracteres. Ciclos, surrogates y decimales enormes terminan en errores de dominio. | Evita `RecursionError`, `UnicodeEncodeError` y cadenas gigantes. Valores provisionales hasta R-021. | Otros límites, o sin límite. |
+| P-16 | Errores con nombre, subclases de `SnapshotValidationError`: `SnapshotNotClosed` (vela cerrada después de as_of), `InsufficientQuality` (calidad error o unknown), `LookaheadViolation` (dato no disponible en as_of) y `NoData` (serie vacía). | Son los rechazos que cita el documento 07 §2.3. | Un solo `SnapshotValidationError` genérico. |
+| P-17 | Convención de cierre de vela: `close_time_utc` es la apertura más el intervalo (límite exclusivo, velas contiguas) y una vela está cerrada cuando `close_time_utc <= ahora`. El proveedor convierte el cierre de su API a esa convención. | Los documentos 06 y 07 se contradicen (cierre a 23:59:59 frente a apertura más intervalo; `<=` frente a `>`). | Cierre inclusivo (apertura más intervalo menos 1 ms). |
+| P-18 | `rehydrate` reconstruye también snapshots históricos con calidad `error` o `unknown`, exige que la procedencia de la calidad sea igual a la del snapshot y no revalida el intervalo contra el catálogo. | Son datos ya guardados: leer no es admitir. | Aplicar siempre las reglas de construcción. |
 ## 3. Lo que este borrador no decide
 
 - R-021 (algoritmo de hash definitivo): mientras siga abierta, **no se persiste ningún snapshot real**.
@@ -65,10 +69,10 @@ Suite actual: **609 pruebas en verde**, comprobadas el 2026-12-22 sobre una copi
 
 | Criterio | Motivo |
 | --- | --- |
-| AC-F1-01 | C-04 y C-05 difieren del contrato 06 (P-01); falta la firma. |
+| AC-F1-01 | C-04 y C-05 alineados con el contrato 06 (P-01); falta la firma. |
 | AC-F1-04 | El código cumple, pero no se cierra mientras R-021 siga abierta. |
 | AC-F1-10 y AC-F1-12 | Requieren VersionRegistry y documentación actualizados (paso 12c). |
-| AC-F1-11 | Cada desviación del contrato necesita una decisión registrada: P-01 a P-15 siguen sin firmar. |
+| AC-F1-11 | Cada desviación del contrato necesita una decisión registrada: P-01 a P-18 siguen sin firmar. |
 | AC-F1-14 | Cobertura ≥ 90 % sin medir: exige `pytest-cov`, que necesita su propia decisión (G-24). |
 | AC-F1-15 | Ramas de vida ≤ 3 días con merge squash: pendiente por P-07. |
 
@@ -116,3 +120,6 @@ Cada decisión se marca como **Aprobada**, **Rechazada** o **Modificada** por la
 | P-13 | | | |
 | P-14 | | | |
 | P-15 | | | |
+| P-16 | | | |
+| P-17 | | | |
+| P-18 | | | |

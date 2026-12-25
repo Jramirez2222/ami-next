@@ -1,6 +1,6 @@
 # AMI NEXT F1 — Guardrails y Definition of Done (reconstrucción desde citas)
 
-Estado: **BORRADOR / SIN RATIFICAR**. Fecha: 2026-12-22.
+Estado: **BORRADOR / SIN RATIFICAR**. Fecha: 2026-12-24.
 
 **Advertencia.** El documento "36 Lecciones y Guardrails" que cita el arranque técnico de F1 **no existe** en el repositorio de AMI v1: una búsqueda de solo lectura en el sistema de archivos, en la historia de git (todas las ramas), en las copias de seguridad y en el stash no encontró ningún archivo `36_*`, ninguna regla `G-xx` ni ninguna Definition of Done. Este documento es una **reconstrucción** hecha a partir de las citas que aparecen en el propio arranque técnico. No sustituye al original, y el texto de cada regla es una formulación de Claude, no una cita literal. Su ratificación por la propietaria es la condición C-12 del arranque.
 
@@ -10,7 +10,7 @@ Si el documento 36 original aparece en otra conversación o archivo, prevalece s
 
 "Citado como" indica lo que el arranque técnico de F1 dice de la regla. "Verificación" indica cómo se comprueba en el código de F1 hoy.
 
-| ID | Citado como | Verificación en F1 | Estado al 2026-12-22 |
+| ID | Citado como | Verificación en F1 | Estado al 2026-12-24 |
 | --- | --- | --- | --- |
 | G-01 | `git status` limpio al cerrar cada jornada | Manual (`git status --short`) | Cumple en este repositorio; el documento 28 modificado queda en el repositorio de AMI v1 |
 | G-02 | Un commit por cambio coherente | Revisión del historial | Cumple en los commits de F1 |
@@ -27,7 +27,7 @@ Si el documento 36 original aparece en otra conversación o archivo, prevalece s
 | G-13 | Sin `float`, `set`, `list` ni `dict` mutables en el dominio | T-31 y pruebas de `canonical` y `freeze` | Cumple |
 | G-14 | `metadata` es `MappingProxyType` congelado | Pruebas de `MarketSnapshot` | Cumple |
 | G-15 | La identidad de un snapshot es su `content_hash`, no `==` ni `hash()` | `eq=False` y pruebas | Cumple |
-| G-16 a G-19 | Toda desviación del contrato exige una decisión D-nn antes del merge. G-18 prohíbe codificar antes de cerrar F0 | Proceso | **No cumple aún**: P-01 a P-15 sin firmar; F0 sigue abierta |
+| G-16 a G-19 | Toda desviación del contrato exige una decisión D-nn antes del merge. G-18 prohíbe codificar antes de cerrar F0 | Proceso | **No cumple aún**: P-01 a P-18 sin firmar; F0 sigue abierta |
 | G-20 | `domain/` no toca SQL ni interfaz de usuario | T-27 y T-X1 | Cumple |
 | G-21 | Ninguna regla de negocio duplicada | Revisión | Cumple parcialmente (ver G-10) |
 | G-22 | Ningún `TODO` sin referencia | T-34 | Cumple |
@@ -61,7 +61,7 @@ El arranque cita 11 de los 12 puntos de la DoD, solo mediante su tabla de criter
 
 ## 3. Incumplimientos y dudas que ya se conocen
 
-1. **G-16 a G-19 / DoD 6:** las decisiones P-01 a P-15 están en el documento de decisiones propuestas, sin firma.
+1. **G-16 a G-19 / DoD 6:** las decisiones P-01 a P-18 están en el documento de decisiones propuestas, sin firma.
 2. **G-18:** el arranque considera una violación escribir código antes de cerrar F0 y sin la autorización C-15. La propietaria autorizó de forma expresa los pasos 1 y 2; los siguientes se hicieron en la misma línea de trabajo, sin una autorización nueva por escrito, y F0 sigue abierta. Conviene que la propietaria lo deje registrado.
 3. **G-23:** pendiente de comprobar con `Select-String -Path tests -Pattern "skip|xfail" -Recurse`.
 4. **G-24 / P-06:** `pytest` como dependencia de desarrollo sigue sin decisión; medir la cobertura (DoD 2) exigiría `pytest-cov`, otra decisión.
