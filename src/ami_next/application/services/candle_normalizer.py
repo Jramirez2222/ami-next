@@ -9,7 +9,6 @@ parametro (as_of_utc); este modulo nunca lee el reloj del sistema.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -18,9 +17,8 @@ from ami_next.domain.errors import ValidationError
 from ami_next.domain.models.candle import Candle
 from ami_next.domain.models.open_candle import OpenCandle
 from ami_next.domain.models.provenance import Provenance
+from ami_next.domain.ohlcv import is_valid_currency
 from ami_next.domain.temporal import require_utc
-
-_CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 
 
 def _add_limitation(limitations: list[str], text: str) -> None:
@@ -129,11 +127,10 @@ def normalize_batch(
         )
     if interval_duration <= timedelta(0):
         raise ValidationError("interval_duration: debe ser > 0")
-    if (
-        type(currency) is not str
-        or _CURRENCY_PATTERN.fullmatch(currency) is None
-    ):
-        raise ValidationError("currency: se exige ^[A-Z]{3}$ en ASCII")
+    if not is_valid_currency(currency):
+        raise ValidationError(
+            "currency: codigo de activo de cotizacion, 3 a 10 caracteres A-Z0-9"
+        )
 
     provenance = Provenance(
         source_type=batch.source_type,

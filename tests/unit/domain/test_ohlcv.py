@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from ami_next.domain.errors import ValidationError
-from ami_next.domain.ohlcv import validate_ohlcv
+from ami_next.domain.ohlcv import CURRENCY_PATTERN, is_valid_currency, validate_ohlcv
 
 
 def _args(**overrides: Any) -> dict[str, Any]:
@@ -82,9 +82,12 @@ def test_rechaza_low_incoherente() -> None:
         )
 
 
-@pytest.mark.parametrize("valor", ["usd", "US", "USDT", "U5D", "ÜSD", "USD\n", 840])
+@pytest.mark.parametrize("valor", ["usd", "US", "ÜSD", "USD\n", 840])
 def test_rechaza_currency_invalida(valor: Any) -> None:
-    with pytest.raises(ValidationError, match=r"currency: se exige \^\[A-Z\]\{3\}\$ en ASCII"):
+    with pytest.raises(
+        ValidationError,
+        match="currency: codigo de activo de cotizacion, 3 a 10 caracteres A-Z0-9",
+    ):
         validate_ohlcv(**_args(currency=valor))
 
 
@@ -94,3 +97,41 @@ def test_rechaza_provider_invalido(valor: Any) -> None:
         ValidationError, match="provider: str no vacio y sin espacios en los extremos"
     ):
         validate_ohlcv(**_args(provider=valor))
+
+
+class _SubclaseStr(str):
+    pass
+
+
+@pytest.mark.parametrize("valor", ["USD", "USDT", "USDC", "BTC", "1INCH"])
+def test_is_valid_currency_acepta_codigos_de_activo_validos(valor: str) -> None:
+    assert is_valid_currency(valor) is True
+    validate_ohlcv(**_args(currency=valor))
+
+
+@pytest.mark.parametrize(
+    "valor",
+    [
+        "us",
+        "usdt",
+        "USDT_",
+        "USD ",
+        "",
+        "ABCDEFGHIJK",
+        "\u0415UR",
+        None,
+        1,
+        _SubclaseStr("USD"),
+    ],
+)
+def test_is_valid_currency_rechaza_valores_invalidos(valor: Any) -> None:
+    assert is_valid_currency(valor) is False
+    with pytest.raises(
+        ValidationError,
+        match="currency: codigo de activo de cotizacion, 3 a 10 caracteres A-Z0-9",
+    ):
+        validate_ohlcv(**_args(currency=valor))
+
+
+def test_currency_pattern_es_la_definicion_unica_esperada() -> None:
+    assert CURRENCY_PATTERN.pattern == "^[A-Z0-9]{3,10}$"

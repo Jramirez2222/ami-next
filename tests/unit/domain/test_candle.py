@@ -175,7 +175,7 @@ def test_rechaza_volume_negativo() -> None:
         _vela(volume=Decimal("-0.01"))
 
 
-@pytest.mark.parametrize("valor", ["usd", "US", "USDT", "U5D", "ÜSD", "USD\n"])
+@pytest.mark.parametrize("valor", ["usd", "US", "ÜSD", "USD\n"])
 def test_rechaza_currency_invalida(valor: str) -> None:
     with pytest.raises(ValidationError, match="currency"):
         _vela(currency=valor)
@@ -238,3 +238,19 @@ def test_payload_pasa_por_hash_canonico_y_es_estable() -> None:
 
     assert primero.startswith("sha256:")
     assert primero == segundo
+
+
+def test_candle_acepta_currency_usdt() -> None:
+    vela = _vela(currency="USDT")
+
+    assert vela.currency == "USDT"
+
+
+def test_currency_usd_y_usdt_producen_content_hash_distinto() -> None:
+    vela_usd = _vela(currency="USD")
+    vela_usdt = _vela(currency="USDT")
+
+    hash_usd = content_hash(vela_usd.to_payload())
+    hash_usdt = content_hash(vela_usdt.to_payload())
+
+    assert hash_usd != hash_usdt

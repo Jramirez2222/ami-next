@@ -160,3 +160,9 @@ def test_no_es_instancia_de_candle_y_viceversa() -> None:
 
     assert not isinstance(vela_abierta, Candle)
     assert not isinstance(vela_cerrada, OpenCandle)
+
+
+def test_open_candle_acepta_currency_usdt() -> None:
+    vela = _open_candle(currency="USDT")
+
+    assert vela.currency == "USDT"

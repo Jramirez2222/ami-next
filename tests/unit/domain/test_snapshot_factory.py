@@ -760,3 +760,31 @@ def test_build_rechaza_bars_vacio_como_nodata() -> None:
     with pytest.raises(NoData, match="bars: no puede estar vacio") as exc:
         _build(bars=())
     assert isinstance(exc.value, SnapshotValidationError)
+
+
+def test_rehydrate_conserva_currency_usdt_y_mismo_hash() -> None:
+    barras = (
+        _vela(_t(0), _t(1), currency="USDT"),
+        _vela(
+            _t(1),
+            _t(2),
+            open_="103.5",
+            high="106",
+            low="102",
+            close="104",
+            volume="12",
+            currency="USDT",
+        ),
+    )
+    snapshot = _build(bars=barras)
+    payload = _payload_de_disco(snapshot)
+
+    reconstruido = SnapshotFactory.rehydrate(
+        payload,
+        snapshot_id=snapshot.snapshot_id,
+        content_hash=snapshot.content_hash,
+    )
+
+    assert all(bar.currency == "USDT" for bar in reconstruido.bars)
+    assert reconstruido.content_hash == snapshot.content_hash
+    assert reconstruido.recomputed_hash() == snapshot.content_hash

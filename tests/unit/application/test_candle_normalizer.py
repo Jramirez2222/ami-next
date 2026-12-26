@@ -192,7 +192,7 @@ def test_normalize_batch_rechaza_interval_duration_invalida(
         )
 
 
-@pytest.mark.parametrize("moneda", ["usdt", "US", "USDTX"])
+@pytest.mark.parametrize("moneda", ["usdt", "US"])
 def test_normalize_batch_rechaza_moneda_invalida(moneda: str) -> None:
     with pytest.raises(ValidationError, match="currency"):
         normalize_batch(
@@ -201,6 +201,18 @@ def test_normalize_batch_rechaza_moneda_invalida(moneda: str) -> None:
             interval_duration=_DIA,
             currency=moneda,
         )
+
+
+def test_normalize_batch_acepta_currency_usdt() -> None:
+    serie = normalize_batch(
+        _lote(_cinco_barras()),
+        as_of_utc=_AS_OF,
+        interval_duration=_DIA,
+        currency="USDT",
+    )
+
+    assert len(serie.closed_bars) == 5
+    assert all(bar.currency == "USDT" for bar in serie.closed_bars)
 
 
 # --- Clasificacion de velas ---

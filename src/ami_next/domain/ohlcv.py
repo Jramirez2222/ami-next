@@ -1,6 +1,8 @@
 """Validacion compartida de campos OHLCV (extraida de Candle, F1).
 
-[PROPUESTA: reutilizada por Candle y OpenCandle; comportamiento identico al original.]
+[PROPUESTA, decision D-0xx pendiente] P-19: currency representa el codigo del
+activo de cotizacion (no ISO-4217); el MVP cotiza en USDT. Reutilizada por
+Candle y OpenCandle.
 """
 
 from __future__ import annotations
@@ -12,7 +14,12 @@ from typing import Any
 from ami_next.domain.errors import ValidationError
 
 _PRICE_FIELDS = ("open", "high", "low", "close")
-_CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
+CURRENCY_PATTERN = re.compile(r"^[A-Z0-9]{3,10}$")
+
+
+def is_valid_currency(value: Any) -> bool:
+    """Valida el codigo del activo de cotizacion: str exacto, 3-10 A-Z0-9."""
+    return type(value) is str and CURRENCY_PATTERN.fullmatch(value) is not None
 
 
 def _require_decimal(value: Any, field: str) -> Decimal:
@@ -49,8 +56,10 @@ def validate_ohlcv(
     if low > min(open, close, high):
         raise ValidationError("low incoherente con open/close/high")
 
-    if type(currency) is not str or _CURRENCY_PATTERN.fullmatch(currency) is None:
-        raise ValidationError("currency: se exige ^[A-Z]{3}$ en ASCII")
+    if not is_valid_currency(currency):
+        raise ValidationError(
+            "currency: codigo de activo de cotizacion, 3 a 10 caracteres A-Z0-9"
+        )
     if (
         type(provider) is not str
         or not provider
