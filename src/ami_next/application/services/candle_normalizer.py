@@ -23,6 +23,44 @@ from ami_next.domain.temporal import require_utc
 _CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 
 
+def _add_limitation(limitations: list[str], text: str) -> None:
+    """Registra una limitacion sin repetir textos, en orden de aparicion."""
+    if text not in limitations:
+        limitations.append(text)
+
+
+def _resolve_continuity(
+    ordenadas: tuple[Candle, ...],
+    interval_duration: timedelta,
+    limitations: list[str],
+) -> tuple[tuple[Candle, ...], int, int]:
+    """Descarta solapes y desalineadas; cuenta velas faltantes en los huecos."""
+    conservadas: list[Candle] = []
+    invalid_bars = 0
+    gaps_detected = 0
+    for actual in ordenadas:
+        if not conservadas:
+            conservadas.append(actual)
+            continue
+        anterior = conservadas[-1]
+        delta = actual.open_time_utc - anterior.close_time_utc
+        if delta < timedelta(0):
+            invalid_bars += 1
+            _add_limitation(limitations, "solape entre velas")
+            continue
+        if delta == timedelta(0):
+            conservadas.append(actual)
+            continue
+        faltantes, resto = divmod(delta, interval_duration)
+        if resto != timedelta(0):
+            invalid_bars += 1
+            _add_limitation(limitations, "desalineada")
+            continue
+        gaps_detected += faltantes
+        conservadas.append(actual)
+    return tuple(conservadas), invalid_bars, gaps_detected
+
+
 @dataclass(frozen=True, slots=True)
 class NormalizedSeries:
     """Resultado de normalizar un lote del proveedor a velas de dominio."""
@@ -104,13 +142,101 @@ def normalize_batch(
         fetched_at_utc=batch.fetched_at_utc,
         is_simulated=batch.is_simulated,
     )
+    limitations: list[str] = []
+    invalid_bars = 0
+    duplicates_removed = 0
+    partial_bars_excluded = 0
+    closed_valid: list[Candle] = []
+    open_bar: OpenCandle | None = None
+
+    for bar in batch.bars:
+        if bar.close_time_utc != bar.open_time_utc + interval_duration:
+            invalid_bars += 1
+            _add_limitation(limitations, "duracion de vela distinta del intervalo")
+            continue
+        if bar.open_time_utc > as_of_utc:
+            invalid_bars += 1
+            _add_limitation(limitations, "vela con apertura futura")
+            continue
+        if bar.close_time_utc <= as_of_utc:
+            if batch.fetched_at_utc < bar.close_time_utc:
+                partial_bars_excluded += 1
+                _add_limitation(limitations, "vela capturada antes de cerrar")
+                continue
+            try:
+                closed_valid.append(
+                    Candle(
+                        open_time_utc=bar.open_time_utc,
+                        close_time_utc=bar.close_time_utc,
+                        available_at_utc=batch.fetched_at_utc,
+                        open=bar.open,
+                        high=bar.high,
+                        low=bar.low,
+                        close=bar.close,
+                        volume=bar.volume,
+                        currency=currency,
+                        provider=batch.provider_id,
+                        is_simulated=batch.is_simulated,
+                    )
+                )
+            except ValidationError as exc:
+                invalid_bars += 1
+                _add_limitation(limitations, str(exc))
+            continue
+
+        try:
+            candidate = OpenCandle(
+                open_time_utc=bar.open_time_utc,
+                close_time_utc=bar.close_time_utc,
+                observed_at_utc=batch.fetched_at_utc,
+                open=bar.open,
+                high=bar.high,
+                low=bar.low,
+                close=bar.close,
+                volume=bar.volume,
+                currency=currency,
+                provider=batch.provider_id,
+                is_simulated=batch.is_simulated,
+                is_preview=True,
+            )
+        except ValidationError as exc:
+            invalid_bars += 1
+            _add_limitation(limitations, str(exc))
+            continue
+        if open_bar is not None:
+            if candidate != open_bar:
+                invalid_bars += 1
+                _add_limitation(limitations, "mas de una vela abierta")
+            continue
+        open_bar = candidate
+
+    agrupadas: dict[datetime, list[Candle]] = {}
+    for candle in closed_valid:
+        agrupadas.setdefault(candle.open_time_utc, []).append(candle)
+    deduplicadas: list[Candle] = []
+    for grupo in agrupadas.values():
+        if all(candle == grupo[0] for candle in grupo[1:]):
+            deduplicadas.append(grupo[0])
+            duplicates_removed += len(grupo) - 1
+        else:
+            invalid_bars += len(grupo)
+            _add_limitation(limitations, "duplicado con valores distintos")
+
+    ordenadas = tuple(
+        sorted(deduplicadas, key=lambda candle: candle.open_time_utc)
+    )
+    conservadas, invalidas_continuidad, gaps_detected = _resolve_continuity(
+        ordenadas, interval_duration, limitations
+    )
+    invalid_bars += invalidas_continuidad
+
     return NormalizedSeries(
         provenance=provenance,
-        closed_bars=(),
-        open_bar=None,
-        duplicates_removed=0,
-        gaps_detected=0,
-        invalid_bars=0,
-        partial_bars_excluded=0,
-        limitations=(),
+        closed_bars=conservadas,
+        open_bar=open_bar,
+        duplicates_removed=duplicates_removed,
+        gaps_detected=gaps_detected,
+        invalid_bars=invalid_bars,
+        partial_bars_excluded=partial_bars_excluded,
+        limitations=tuple(limitations),
     )
