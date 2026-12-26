@@ -603,3 +603,72 @@ def test_modulo_sin_reloj_del_sistema() -> None:
     for nodo in ast.walk(arbol):
         if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute):
             assert nodo.func.attr not in ("now", "utcnow", "today")
+
+
+def test_normalize_batch_solape_entre_velas_desalineadas_mantiene_la_primera() -> None:
+    dia1 = _INICIO
+    dia2 = _INICIO + _DIA
+    barra_a = _barra(dia1)
+    barra_b = _barra(dia1 + timedelta(hours=12))
+    as_of = dia2 + timedelta(days=2)
+    fetched_at = as_of + _DIA
+
+    serie = normalize_batch(
+        _lote((barra_a, barra_b), fetched_at_utc=fetched_at),
+        as_of_utc=as_of,
+        interval_duration=_DIA,
+        currency=_MONEDA,
+    )
+
+    assert tuple(bar.open_time_utc for bar in serie.closed_bars) == (dia1,)
+    assert serie.closed_bars[0].close_time_utc == dia2
+    assert serie.invalid_bars == 1
+    assert serie.gaps_detected == 0
+    assert serie.duplicates_removed == 0
+    assert serie.partial_bars_excluded == 0
+    assert "solape entre velas" in serie.limitations
+
+
+def test_normalize_batch_vela_desalineada_no_multiplo_invalida() -> None:
+    dia1 = _INICIO
+    dia2 = _INICIO + _DIA
+    dia2_12h = dia2 + timedelta(hours=12)
+    barra_a = _barra(dia1)
+    barra_b = _barra(dia2_12h)
+    as_of = _INICIO + timedelta(days=5)
+    fetched_at = as_of + _DIA
+
+    serie = normalize_batch(
+        _lote((barra_a, barra_b), fetched_at_utc=fetched_at),
+        as_of_utc=as_of,
+        interval_duration=_DIA,
+        currency=_MONEDA,
+    )
+
+    assert tuple(bar.open_time_utc for bar in serie.closed_bars) == (dia1,)
+    assert serie.invalid_bars == 1
+    assert serie.gaps_detected == 0
+    assert "desalineada" in serie.limitations
+
+
+def test_normalize_batch_tres_velas_con_solape_descarta_la_tercera() -> None:
+    dia1 = _INICIO
+    dia2 = _INICIO + _DIA
+    dia3 = _INICIO + 2 * _DIA
+    barra_a = _barra(dia1)
+    barra_b = _barra(dia2)
+    barra_c = _barra(dia2 + timedelta(hours=12))
+    as_of = dia3 + timedelta(days=2)
+    fetched_at = as_of + _DIA
+
+    serie = normalize_batch(
+        _lote((barra_a, barra_b, barra_c), fetched_at_utc=fetched_at),
+        as_of_utc=as_of,
+        interval_duration=_DIA,
+        currency=_MONEDA,
+    )
+
+    assert tuple(bar.open_time_utc for bar in serie.closed_bars) == (dia1, dia2)
+    assert serie.invalid_bars == 1
+    assert serie.gaps_detected == 0
+    assert "solape entre velas" in serie.limitations
