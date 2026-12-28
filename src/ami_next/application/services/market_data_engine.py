@@ -13,7 +13,10 @@ from ami_next.application.ports.market_data_provider import (
     ProviderProtocolError,
     UnsupportedRequest,
 )
-from ami_next.application.services.candle_normalizer import normalize_batch
+from ami_next.application.services.candle_normalizer import (
+    NormalizedSeries,
+    normalize_batch,
+)
 from ami_next.application.services.quality_assessor import assess_quality
 from ami_next.domain.errors import ValidationError
 from ami_next.domain.models.preview import MarketPreview
@@ -194,6 +197,24 @@ class MarketDataEngine:
             closed = series.closed_bars
             if len(closed) > bars:
                 closed = closed[-bars:]
+                series = NormalizedSeries(
+                    provenance=series.provenance,
+                    closed_bars=closed,
+                    open_bar=series.open_bar,
+                    duplicates_removed=series.duplicates_removed,
+                    gaps_detected=series.gaps_detected,
+                    invalid_bars=series.invalid_bars,
+                    partial_bars_excluded=series.partial_bars_excluded,
+                    limitations=series.limitations,
+                )
+                quality = assess_quality(
+                    series,
+                    as_of_utc=as_of,
+                    interval_duration=spec.duration,
+                    min_bars=spec.min_bars,
+                    stale_after=spec.stale_after,
+                    requested_bars=bars,
+                )
             snapshot = self._factory.build(
                 symbol=symbol,
                 interval=interval,

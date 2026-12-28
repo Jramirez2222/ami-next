@@ -569,3 +569,211 @@ def test_engine_build_determinista() -> None:
     assert r1.snapshot.snapshot_id == r2.snapshot.snapshot_id
     assert r1.snapshot.content_hash == r2.snapshot.content_hash
     assert r1.preview is None and r2.preview is None
+
+
+# --- commit 3: cobertura completa ---
+
+
+def test_cobertura_1_recorte_coherente_usa_ultimas_bars() -> None:
+    barras = tuple(_barra(_INICIO + dia * _DIA) for dia in range(6))
+    as_of = _INICIO + 6 * _DIA
+    engine, _, _ = _engine(batch=_lote(barras, fetched_at_utc=as_of), now=as_of)
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.snapshot is not None
+    assert len(result.snapshot.bars) == 5
+    assert result.snapshot.bars[0].open_time_utc == _INICIO + 1 * _DIA
+    assert result.snapshot.bars[-1].close_time_utc == _INICIO + 6 * _DIA
+    assert result.snapshot.quality.bars_used == 5
+    assert result.snapshot.quality.bars_used == len(result.snapshot.bars)
+    assert result.quality == result.snapshot.quality
+    assert "menos velas de las pedidas" not in result.quality.limitations
+
+
+def test_cobertura_2_stale_construye_snapshot_con_calidad_stale() -> None:
+    # min_bars=2 se cumple (5 barras), pero la ultima cerrada tiene 5 dias.
+    as_of = _INICIO + 10 * _DIA
+    barras = tuple(_barra(_INICIO + dia * _DIA) for dia in range(5))
+    engine, _, _ = _engine(
+        batch=_lote(barras, fetched_at_utc=_INICIO + 5 * _DIA),
+        now=as_of,
+        config=EngineConfig(specs=(_spec(min_bars=2),)),
+    )
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "stale"
+    assert result.snapshot is not None
+    assert result.snapshot.quality.quality_status == "stale"
+    assert result.snapshot.quality == result.quality
+
+
+def test_cobertura_3_delayed_construye_snapshot_y_sin_preview() -> None:
+    # Ultima vela cerrada hace 1.5 dias; stale_after=3 dias => delayed.
+    # Regla actual: la vista previa solo se construye con calidad "ok".
+    as_of = _AS_OF + _DIA + timedelta(hours=12)
+    engine, _, _ = _engine(
+        batch=_lote(_cinco_barras(), fetched_at_utc=as_of),
+        now=as_of,
+    )
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "delayed"
+    assert result.snapshot is not None
+    assert result.snapshot.quality.quality_status == "delayed"
+    assert result.preview is None
+
+
+def test_cobertura_4_preview_solo_con_calidad_ok() -> None:
+    as_of = _INICIO + 2 * _DIA + timedelta(hours=12)
+    barras = (_barra(_INICIO), _barra(_INICIO + _DIA), _barra(_INICIO + 2 * _DIA))
+
+    config_ok = EngineConfig(specs=(_spec(min_bars=2, stale_after=3 * _DIA),))
+    engine_ok, _, _ = _engine(
+        batch=_lote(barras, fetched_at_utc=as_of),
+        now=as_of,
+        config=config_ok,
+    )
+    ok = engine_ok.build("BTCUSDT", "1d", bars=2, currency=_MONEDA)
+    assert ok.quality.quality_status == "ok"
+    assert isinstance(ok.preview, MarketPreview)
+
+    # Vela abierta presente, pero la ultima cerrada es muy antigua: stale.
+    # La vista previa solo se construye con calidad "ok".
+    as_of_stale = _INICIO + 5 * _DIA + timedelta(hours=12)
+    barras_stale = (_barra(_INICIO), _barra(_INICIO + 5 * _DIA))
+    config_stale = EngineConfig(
+        specs=(_spec(min_bars=1, stale_after=2 * _DIA, preview_ttl_seconds=60),)
+    )
+    engine_stale, _, _ = _engine(
+        batch=_lote(barras_stale, fetched_at_utc=as_of_stale),
+        now=as_of_stale,
+        config=config_stale,
+    )
+    stale = engine_stale.build("BTCUSDT", "1d", bars=1, currency=_MONEDA)
+    assert stale.quality.quality_status == "stale"
+    assert stale.snapshot is not None
+    assert isinstance(stale.snapshot.bars[0], Candle)
+    assert stale.preview is None
+
+
+def test_cobertura_5_provider_unavailable_y_protocol_error_se_propagan() -> None:
+    from ami_next.application.ports.market_data_provider import (
+        ProviderProtocolError,
+        ProviderUnavailable,
+    )
+
+    class _UnavailableProvider:
+        @property
+        def provider_id(self) -> str:
+            return _PROVIDER_ID
+
+        def fetch_candles(self, request: CandleRequest) -> ProviderBatch:
+            raise ProviderUnavailable("proveedor caido")
+
+    class _ProtocolProvider:
+        @property
+        def provider_id(self) -> str:
+            return _PROVIDER_ID
+
+        def fetch_candles(self, request: CandleRequest) -> ProviderBatch:
+            raise ProviderProtocolError("respuesta invalida")
+
+    engine_unavailable = MarketDataEngine(
+        _UnavailableProvider(), FakeClock(_AS_OF), _factory(), _config()
+    )
+    with pytest.raises(ProviderUnavailable, match="proveedor caido"):
+        engine_unavailable.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    engine_protocol = MarketDataEngine(
+        _ProtocolProvider(), FakeClock(_AS_OF), _factory(), _config()
+    )
+    with pytest.raises(ProviderProtocolError, match="respuesta invalida"):
+        engine_protocol.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+
+def test_cobertura_6_intervalo_no_configurado_no_llama_provider_ni_reloj() -> None:
+    class _CountingProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @property
+        def provider_id(self) -> str:
+            return _PROVIDER_ID
+
+        def fetch_candles(self, request: CandleRequest) -> ProviderBatch:
+            self.calls += 1
+            return _lote(_cinco_barras())
+
+    class _CountingClock:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def now_utc(self) -> datetime:
+            self.calls += 1
+            return _AS_OF
+
+    provider = _CountingProvider()
+    clock = _CountingClock()
+    engine = MarketDataEngine(provider, clock, _factory(), _config())
+
+    with pytest.raises(UnsupportedRequest, match="1h"):
+        engine.build("BTCUSDT", "1h", bars=5, currency=_MONEDA)
+
+    assert provider.calls == 0
+    assert clock.calls == 0
+
+
+def test_cobertura_7_una_sola_llamada_al_proveedor_aunque_haya_error() -> None:
+    barras = _cinco_barras()[:2] + (
+        _barra(_INICIO + 2 * _DIA, high="90", low="95"),
+    ) + _cinco_barras()[3:]
+    engine, provider, clock = _engine(batch=_lote(barras))
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "error"
+    assert result.snapshot is None
+    assert len(provider.calls) == 1
+    assert clock.calls == 1
+
+
+def test_cobertura_8_ast_sin_reloj_sistema_ni_infraestructura() -> None:
+    import ast
+    import inspect
+    from pathlib import Path
+
+    import ami_next.application.services.market_data_engine as engine_module
+
+    source = Path(inspect.getfile(engine_module)).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    imported_modules: list[str] = []
+    imported_names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_modules.append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            imported_modules.append(module)
+            for alias in node.names:
+                imported_names.append(alias.name)
+
+    assert not any(module == "time" or module.startswith("time.") for module in imported_modules)
+    assert not any(
+        module == "ami_next.infrastructure" or module.startswith("ami_next.infrastructure.")
+        for module in imported_modules
+    )
+    assert "now" not in imported_names
+    assert "utcnow" not in imported_names
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            assert node.attr not in {"now", "utcnow"}
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            assert node.func.attr not in {"now", "utcnow"}
+        if isinstance(node, ast.Name):
+            assert node.id not in {"now", "utcnow"}
