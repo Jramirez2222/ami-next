@@ -1,4 +1,4 @@
-"""Pruebas de configuracion y resultado del MarketDataEngine (parte 1)."""
+"""Pruebas de MarketDataEngine: configuracion, resultado y pipeline."""
 
 from __future__ import annotations
 
@@ -7,14 +7,23 @@ from decimal import Decimal
 
 import pytest
 
-from ami_next.application.ports.market_data_provider import UnsupportedRequest
+from ami_next.application.ports.market_data_provider import (
+    CandleRequest,
+    ProviderBatch,
+    ProviderBar,
+    ProviderProtocolError,
+    ProviderRateLimited,
+    UnsupportedRequest,
+)
 from ami_next.application.services.market_data_engine import (
     EngineConfig,
     EngineResult,
     IntervalSpec,
+    MarketDataEngine,
 )
 from ami_next.domain.errors import ValidationError
 from ami_next.domain.models.candle import Candle
+from ami_next.domain.models.preview import MarketPreview
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
 from ami_next.domain.models.snapshot import MarketSnapshot
@@ -23,8 +32,11 @@ from ami_next.domain.values.interval import IntervalCatalog
 
 _DIA = timedelta(days=1)
 _INICIO = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
-_AS_OF = _INICIO + _DIA
+_AS_OF = _INICIO + 5 * _DIA
 _FETCHED = _AS_OF
+_PROVIDER_ID = "fake-provider"
+_MONEDA = "USDT"
+_CATALOGO = IntervalCatalog(("1d",))
 
 
 def _spec(**overrides: object) -> IntervalSpec:
@@ -39,6 +51,14 @@ def _spec(**overrides: object) -> IntervalSpec:
     return IntervalSpec(**datos)  # type: ignore[arg-type]
 
 
+def _config() -> EngineConfig:
+    return EngineConfig(specs=(_spec(),))
+
+
+def _factory() -> SnapshotFactory:
+    return SnapshotFactory(contract_version="0.1.0", interval_catalog=_CATALOGO)
+
+
 def _quality(status: str = "ok") -> QualityReport:
     return QualityReport(
         quality_status=status,
@@ -46,7 +66,7 @@ def _quality(status: str = "ok") -> QualityReport:
         bars_used=1,
         provenance=Provenance(
             source_type="observed",
-            provider="fake-provider",
+            provider=_PROVIDER_ID,
             license="MIT",
             fetched_at_utc=_FETCHED,
             is_simulated=False,
@@ -68,29 +88,115 @@ def _candle() -> Candle:
         low=Decimal("95"),
         close=Decimal("102"),
         volume=Decimal("1000"),
-        currency="USDT",
-        provider="fake-provider",
+        currency=_MONEDA,
+        provider=_PROVIDER_ID,
         is_simulated=False,
     )
 
 
 def _snapshot(quality: QualityReport | None = None) -> MarketSnapshot:
     q = quality or _quality()
-    factory = SnapshotFactory(
-        contract_version="0.1.0",
-        interval_catalog=IntervalCatalog(("1d",)),
-    )
-    return factory.build(
+    return _factory().build(
         symbol="BTCUSDT",
         interval="1d",
         bars=(_candle(),),
-        provider="fake-provider",
+        provider=_PROVIDER_ID,
         provenance=q.provenance,
         quality=q,
         as_of_utc=_AS_OF,
         ingested_at_utc=_FETCHED,
         is_simulated=False,
     )
+
+
+def _barra(
+    inicio: datetime,
+    *,
+    duracion: timedelta = _DIA,
+    high: str = "105",
+    low: str = "95",
+) -> ProviderBar:
+    return ProviderBar(
+        open_time_utc=inicio,
+        close_time_utc=inicio + duracion,
+        open=Decimal("100"),
+        high=Decimal(high),
+        low=Decimal(low),
+        close=Decimal("102"),
+        volume=Decimal("1000"),
+    )
+
+
+def _lote(
+    barras: tuple[ProviderBar, ...],
+    *,
+    symbol: str = "BTCUSDT",
+    interval: str = "1d",
+    fetched_at_utc: datetime = _FETCHED,
+    provider_id: str = _PROVIDER_ID,
+) -> ProviderBatch:
+    return ProviderBatch(
+        provider_id=provider_id,
+        license="MIT",
+        source_type="observed",
+        is_simulated=False,
+        symbol=symbol,
+        interval=interval,
+        bars=barras,
+        fetched_at_utc=fetched_at_utc,
+    )
+
+
+def _cinco_barras() -> tuple[ProviderBar, ...]:
+    return tuple(_barra(_INICIO + dia * _DIA) for dia in range(5))
+
+
+class FakeClock:
+    def __init__(self, now: datetime) -> None:
+        self._now = now
+        self.calls = 0
+
+    def now_utc(self) -> datetime:
+        self.calls += 1
+        return self._now
+
+
+class FakeProvider:
+    def __init__(self, batch: ProviderBatch) -> None:
+        self._batch = batch
+        self.calls: tuple[CandleRequest, ...] = ()
+
+    @property
+    def provider_id(self) -> str:
+        return self._batch.provider_id
+
+    def fetch_candles(self, request: CandleRequest) -> ProviderBatch:
+        self.calls = self.calls + (request,)
+        return self._batch
+
+
+class _RateLimitedFakeProvider:
+    @property
+    def provider_id(self) -> str:
+        return _PROVIDER_ID
+
+    def fetch_candles(self, request: CandleRequest) -> ProviderBatch:
+        raise ProviderRateLimited("tasa excedida", retry_after_seconds=60)
+
+
+def _engine(
+    *,
+    batch: ProviderBatch | None = None,
+    now: datetime = _AS_OF,
+    config: EngineConfig | None = None,
+) -> tuple[MarketDataEngine, FakeProvider, FakeClock]:
+    provider = FakeProvider(batch or _lote(_cinco_barras()))
+    clock = FakeClock(now)
+    engine = MarketDataEngine(provider, clock, _factory(), config or _config())
+    return engine, provider, clock
+
+
+# --- parte 1: configuracion y resultado ---
 
 
 def test_interval_spec_valido() -> None:
@@ -223,3 +329,243 @@ def test_engine_result_rechaza_snapshot_con_calidad_distinta() -> None:
 
     with pytest.raises(ValidationError, match="coincidir"):
         EngineResult(quality=otra, snapshot=snapshot, preview=None)
+
+
+# --- parte 2: motor ---
+
+
+def test_engine_constructor_valida_tipos() -> None:
+    with pytest.raises(ValidationError, match="provider"):
+        MarketDataEngine(object(), FakeClock(_AS_OF), _factory(), _config())  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="clock"):
+        MarketDataEngine(FakeProvider(_lote(_cinco_barras())), object(), _factory(), _config())  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="factory"):
+        MarketDataEngine(FakeProvider(_lote(_cinco_barras())), FakeClock(_AS_OF), object(), _config())  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="config"):
+        MarketDataEngine(FakeProvider(_lote(_cinco_barras())), FakeClock(_AS_OF), _factory(), object())  # type: ignore[arg-type]
+
+
+def test_engine_build_lote_sano_construye_snapshot() -> None:
+    engine, provider, clock = _engine()
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert provider.calls == (CandleRequest(symbol="BTCUSDT", interval="1d", limit=6),)
+    assert clock.calls == 1
+    assert result.quality.quality_status == "ok"
+    assert isinstance(result.snapshot, MarketSnapshot)
+    assert result.snapshot is not None
+    assert len(result.snapshot.bars) == 5
+    assert all(type(bar) is Candle for bar in result.snapshot.bars)
+    assert all(bar.currency == _MONEDA for bar in result.snapshot.bars)
+    assert result.snapshot.provider == _PROVIDER_ID
+    assert result.snapshot.provenance.provider == _PROVIDER_ID
+    assert result.snapshot.ingested_at_utc == _AS_OF
+    assert result.snapshot.as_of_utc == _AS_OF
+    assert result.preview is None
+
+
+def test_engine_build_recorta_a_las_ultimas_bars() -> None:
+    # 7 velas cerradas disponibles, se piden 5: conserva las ultimas 5.
+    barras = tuple(_barra(_INICIO + dia * _DIA) for dia in range(7))
+    as_of = _INICIO + 7 * _DIA
+    engine, _, _ = _engine(batch=_lote(barras, fetched_at_utc=as_of), now=as_of)
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "ok"
+    assert result.snapshot is not None
+    assert len(result.snapshot.bars) == 5
+    assert result.snapshot.bars[0].open_time_utc == _INICIO + 2 * _DIA
+    assert result.snapshot.bars[-1].close_time_utc == _INICIO + 7 * _DIA
+
+
+def test_engine_build_con_vela_abierta_crea_preview_y_recorta_snapshot() -> None:
+    as_of = _INICIO + 2 * _DIA + timedelta(hours=12)
+    barras = (_barra(_INICIO), _barra(_INICIO + _DIA), _barra(_INICIO + 2 * _DIA))
+    config = EngineConfig(specs=(_spec(min_bars=2),))
+    engine, _, _ = _engine(batch=_lote(barras, fetched_at_utc=as_of), now=as_of, config=config)
+
+    result = engine.build("BTCUSDT", "1d", bars=2, currency=_MONEDA)
+
+    assert result.quality.quality_status == "ok"
+    assert result.snapshot is not None
+    assert len(result.snapshot.bars) == 2
+    assert isinstance(result.preview, MarketPreview)
+    assert result.preview is not None
+    assert result.preview.open_bar.open_time_utc == _INICIO + 2 * _DIA
+    assert result.preview.as_of_utc == as_of
+    assert result.preview.ttl_seconds == 60
+
+
+def test_engine_build_vela_abierta_con_pocas_cerradas_es_insufficient() -> None:
+    # 2 barras cerradas y 1 abierta, pero min_bars=5: insufficient.
+    # Snapshot se construye igual (insufficient con barras es aceptado por factory),
+    # pero no hay preview porque la calidad no es ok.
+    as_of = _INICIO + 2 * _DIA + timedelta(hours=12)
+    barras = (_barra(_INICIO), _barra(_INICIO + _DIA), _barra(_INICIO + 2 * _DIA))
+    engine, _, _ = _engine(batch=_lote(barras, fetched_at_utc=as_of), now=as_of)
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "insufficient"
+    assert result.snapshot is not None
+    assert len(result.snapshot.bars) == 2
+    assert result.preview is None
+
+
+def test_engine_build_preview_no_se_crea_si_calidad_no_es_ok() -> None:
+    # Datos con retraso (staleness > intervalo, <= stale_after): delayed.
+    # No hay vela abierta, asi que no hay preview; el snapshot si se construye.
+    as_of = _INICIO + 6 * _DIA + timedelta(hours=12)
+    barras = tuple(_barra(_INICIO + dia * _DIA) for dia in range(5))
+    engine, _, _ = _engine(batch=_lote(barras, fetched_at_utc=as_of), now=as_of)
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "delayed"
+    assert result.snapshot is not None
+    assert len(result.snapshot.bars) == 5
+    assert result.preview is None
+
+
+def test_engine_build_calidad_error_no_construye_snapshot() -> None:
+    barras = _cinco_barras()[:2] + (
+        _barra(_INICIO + 2 * _DIA, high="90", low="95"),
+    ) + _cinco_barras()[3:]
+    engine, _, _ = _engine(batch=_lote(barras))
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "error"
+    assert result.snapshot is None
+    assert result.preview is None
+
+
+def test_engine_build_lote_vacio_no_construye_snapshot() -> None:
+    engine, _, _ = _engine(batch=_lote(()))
+
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert result.quality.quality_status == "insufficient"
+    assert result.quality.bars_used == 0
+    assert result.snapshot is None
+    assert result.preview is None
+
+
+def test_engine_build_propaga_provider_error_sin_fallback() -> None:
+    engine = MarketDataEngine(
+        _RateLimitedFakeProvider(),
+        FakeClock(_AS_OF),
+        _factory(),
+        _config(),
+    )
+
+    with pytest.raises(ProviderRateLimited, match="tasa excedida"):
+        engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+
+def test_engine_build_rechaza_lote_de_otro_simbolo() -> None:
+    engine, _, _ = _engine(batch=_lote(_cinco_barras(), symbol="ETHUSDT"))
+
+    with pytest.raises(ProviderProtocolError, match="otro simbolo o intervalo"):
+        engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+
+def test_engine_build_rechaza_lote_de_otro_intervalo() -> None:
+    barras = tuple(_barra(_INICIO + i * timedelta(hours=1), duracion=timedelta(hours=1)) for i in range(5))
+    engine, _, _ = _engine(batch=_lote(barras, interval="1h"), config=EngineConfig(specs=(_spec(), _spec(interval="1h", duration=timedelta(hours=1), stale_after=timedelta(hours=3)))))
+
+    with pytest.raises(ProviderProtocolError, match="otro simbolo o intervalo"):
+        engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+
+def test_engine_build_rechaza_reloj_naive() -> None:
+    engine = MarketDataEngine(
+        FakeProvider(_lote(_cinco_barras())),
+        FakeClock(datetime(2026, 1, 6, 0, 0)),
+        _factory(),
+        _config(),
+    )
+
+    with pytest.raises(ValidationError, match="as_of_utc"):
+        engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+
+def test_engine_build_rechaza_reloj_proveedor_adelantado() -> None:
+    engine, _, _ = _engine(
+        batch=_lote(_cinco_barras(), fetched_at_utc=_AS_OF + timedelta(seconds=1)),
+        now=_AS_OF,
+    )
+
+    with pytest.raises(ProviderProtocolError, match="reloj del proveedor adelantado"):
+        engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+
+def test_engine_build_rechaza_intervalo_no_configurado() -> None:
+    engine, _, _ = _engine()
+
+    with pytest.raises(UnsupportedRequest, match="1h"):
+        engine.build("BTCUSDT", "1h", bars=5, currency=_MONEDA)
+
+
+@pytest.mark.parametrize("bars", [0, 5000, True, 1.5, "5"])
+def test_engine_build_rechaza_bars_invalido(bars: object) -> None:
+    engine, _, _ = _engine()
+
+    with pytest.raises(ValidationError, match="bars"):
+        engine.build("BTCUSDT", "1d", bars=bars, currency=_MONEDA)  # type: ignore[arg-type]
+
+
+def test_engine_build_rechaza_currency_invalida() -> None:
+    engine, _, _ = _engine()
+
+    with pytest.raises(ValidationError, match="currency"):
+        engine.build("BTCUSDT", "1d", bars=5, currency="US$")
+
+
+def test_engine_build_rechaza_symbol_invalido() -> None:
+    engine, _, _ = _engine()
+
+    with pytest.raises(ValidationError, match="symbol"):
+        engine.build("BTC USDT", "1d", bars=5, currency=_MONEDA)
+
+
+def test_engine_build_toma_as_of_despues_de_fetch() -> None:
+    # El reloj se consulta una sola vez y debe ser despues del fetch.
+    eventos: list[str] = []
+
+    class _Clock:
+        def now_utc(self) -> datetime:
+            eventos.append("clock")
+            return _AS_OF
+
+    class _Provider:
+        @property
+        def provider_id(self) -> str:
+            return _PROVIDER_ID
+
+        def fetch_candles(self, request: CandleRequest) -> ProviderBatch:
+            eventos.append("fetch")
+            return _lote(_cinco_barras())
+
+    engine = MarketDataEngine(_Provider(), _Clock(), _factory(), _config())
+    result = engine.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert eventos == ["fetch", "clock"]
+    assert result.snapshot is not None
+    assert result.snapshot.as_of_utc == _AS_OF
+
+
+def test_engine_build_determinista() -> None:
+    engine1, _, _ = _engine()
+    engine2, _, _ = _engine()
+
+    r1 = engine1.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+    r2 = engine2.build("BTCUSDT", "1d", bars=5, currency=_MONEDA)
+
+    assert r1.quality == r2.quality
+    assert r1.snapshot is not None and r2.snapshot is not None
+    assert r1.snapshot.snapshot_id == r2.snapshot.snapshot_id
+    assert r1.snapshot.content_hash == r2.snapshot.content_hash
+    assert r1.preview is None and r2.preview is None
