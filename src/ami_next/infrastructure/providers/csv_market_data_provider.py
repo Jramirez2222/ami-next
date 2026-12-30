@@ -21,8 +21,8 @@ from ami_next.application.ports.market_data_provider import (
 from ami_next.domain.values.symbol import Symbol
 
 _HEADER = ("open_time_utc", "open", "high", "low", "close", "volume")
-_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?\Z")
-_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+_NUMBER_RE = re.compile(r"-?[0-9]+(?:\.[0-9]+)?\Z")
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 _DAY = timedelta(days=1)
 
 
@@ -59,10 +59,6 @@ def _parse_open_time(value: str, *, line_no: int) -> datetime:
         raise ProviderProtocolError(
             f"linea {line_no}: open_time_utc debe tener formato YYYY-MM-DD"
         ) from exc
-    if not (1900 <= parsed.year <= 2100):
-        raise ProviderProtocolError(
-            f"linea {line_no}: open_time_utc fuera de rango soportado"
-        )
     return parsed.replace(tzinfo=timezone.utc)
 
 
@@ -155,9 +151,15 @@ class CsvMarketDataProvider:
 
             data = dict(zip(_HEADER, row))
             open_time = _parse_open_time(data["open_time_utc"], line_no=line_no)
+            try:
+                close_time = open_time + _DAY
+            except OverflowError as exc:
+                raise ProviderProtocolError(
+                    f"linea {line_no}: open_time_utc fuera de rango soportado"
+                ) from exc
             bar = ProviderBar(
                 open_time_utc=open_time,
-                close_time_utc=open_time + _DAY,
+                close_time_utc=close_time,
                 open=_parse_decimal(data["open"], line_no=line_no, column="open"),
                 high=_parse_decimal(data["high"], line_no=line_no, column="high"),
                 low=_parse_decimal(data["low"], line_no=line_no, column="low"),

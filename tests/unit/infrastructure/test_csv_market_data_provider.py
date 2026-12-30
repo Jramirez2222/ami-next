@@ -397,3 +397,41 @@ def test_csv_solo_cabecera_entrega_lote_vacio(tmp_path: Path) -> None:
 
     assert batch.bars == ()
     assert batch.provider_id == "csv_import"
+
+
+def test_fecha_con_digitos_no_ascii_se_rechaza(tmp_path: Path) -> None:
+    # U+0661 es un digito no ASCII; no debe aceptarse como fecha.
+    path = _write_csv(
+        tmp_path / "non_ascii_date.csv",
+        _HEADER + "\n2026-01-0\u0661,1,2,0.5,1.5,10\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_numero_con_digitos_no_ascii_se_rechaza(tmp_path: Path) -> None:
+    # U+0661 es un digito no ASCII; no debe aceptarse como numero.
+    path = _write_csv(
+        tmp_path / "non_ascii_num.csv",
+        _HEADER + "\n2026-01-01,\u0661,2,0.5,1.5,10\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_fecha_1899_se_acepta(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "old_date.csv",
+        _HEADER + "\n1899-01-01,1,2,0.5,1.5,10\n",
+    )
+    provider = _provider(path)
+
+    batch = provider.fetch_candles(_request())
+
+    assert len(batch.bars) == 1
+    assert batch.bars[0].open_time_utc == datetime(1899, 1, 1, tzinfo=_UTC)
+    assert batch.bars[0].close_time_utc == datetime(1899, 1, 2, tzinfo=_UTC)
