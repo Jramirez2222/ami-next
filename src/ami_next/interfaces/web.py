@@ -2,7 +2,7 @@
 
 Solo stdlib. Escucha unicamente en 127.0.0.1. No persiste datos ni usa red
 externa. El CSV se procesa en memoria con CsvMarketDataProvider y
-MarketDataEngine.
+MarketDataEngine. La fuente Binance se consulta solo cuando se solicita por API.
 """
 
 from __future__ import annotations
@@ -31,6 +31,9 @@ from ami_next.domain.errors import DomainError
 from ami_next.domain.services.snapshot_factory import SnapshotFactory
 from ami_next.domain.values.interval import IntervalCatalog
 from ami_next.infrastructure.clock.system_clock import SystemClock
+from ami_next.infrastructure.providers.binance_market_data_provider import (
+    BinanceMarketDataProvider,
+)
 from ami_next.infrastructure.providers.csv_market_data_provider import (
     CsvMarketDataProvider,
 )
@@ -43,6 +46,8 @@ _DEFAULT_LICENSE = "unknown"
 _MAX_CSV_BYTES = 2_000_000
 _MAX_BODY_BYTES = _MAX_CSV_BYTES + 65_536
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
+_DEFAULT_BINANCE_BASE_URL = "https://api.binance.com"
+_ALLOWED_BINANCE_SYMBOLS = ("BTCUSDT", "ETHUSDT")
 
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -56,12 +61,13 @@ class _RequestError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class _ReportRequest:
-    csv_text: str
+    source: str
     symbol: str
     currency: str
     bars: int
     min_bars: int
     stale_after_days: float
+    csv_text: str | None = None
     license: str = _DEFAULT_LICENSE
 
 
@@ -116,23 +122,38 @@ def _parse_report_request(body: bytes) -> _ReportRequest:
     if not isinstance(data, dict):
         raise _RequestError(400, "El cuerpo debe ser un objeto JSON.")
 
-    csv_text = data.get("csv_text")
-    if not isinstance(csv_text, str) or not csv_text:
-        raise _RequestError(400, "El campo 'csv_text' es obligatorio.")
-    csv_bytes = len(csv_text.encode("utf-8"))
-    if csv_bytes > _MAX_CSV_BYTES:
-        raise _RequestError(
-            413,
-            f"El CSV supera el limite de {_MAX_CSV_BYTES} bytes.",
-        )
+    source = data.get("source", "csv")
+    if not isinstance(source, str) or source not in ("csv", "binance"):
+        raise _RequestError(400, "El campo 'source' debe ser 'csv' o 'binance'.")
 
     stale_after_days = _expect_number(data, "stale_after_days")
     if stale_after_days <= 0:
         raise _RequestError(400, "El campo 'stale_after_days' debe ser > 0.")
 
+    symbol = _expect_str(data, "symbol")
+    if source == "binance" and symbol not in _ALLOWED_BINANCE_SYMBOLS:
+        raise _RequestError(
+            400,
+            "Simbolo no permitido para Binance. Usa: " + ", ".join(_ALLOWED_BINANCE_SYMBOLS),
+        )
+
+    csv_text: str | None = None
+    if source == "csv":
+        raw_csv = data.get("csv_text")
+        if not isinstance(raw_csv, str) or not raw_csv:
+            raise _RequestError(400, "El campo 'csv_text' es obligatorio.")
+        csv_bytes = len(raw_csv.encode("utf-8"))
+        if csv_bytes > _MAX_CSV_BYTES:
+            raise _RequestError(
+                413,
+                f"El CSV supera el limite de {_MAX_CSV_BYTES} bytes.",
+            )
+        csv_text = raw_csv
+
     return _ReportRequest(
+        source=source,
         csv_text=csv_text,
-        symbol=_expect_str(data, "symbol"),
+        symbol=symbol,
         currency=_expect_str(data, "currency"),
         bars=_expect_int(data, "bars"),
         min_bars=_expect_int(data, "min_bars"),
@@ -141,11 +162,18 @@ def _parse_report_request(body: bytes) -> _ReportRequest:
     )
 
 
-def _serialize_result(result: EngineResult) -> dict[str, Any]:
+def _serialize_result(result: EngineResult, *, source: str, symbol: str, currency: str) -> dict[str, Any]:
     quality = result.quality
     snapshot = result.snapshot
     payload: dict[str, Any] = {
         "ok": True,
+        "source": source,
+        "symbol": symbol,
+        "currency": currency,
+        "provider_id": quality.provenance.provider,
+        "source_type": quality.provenance.source_type,
+        "is_simulated": quality.is_simulated,
+        "fetched_at_utc": quality.provenance.fetched_at_utc.isoformat(),
         "quality_status": quality.quality_status,
         "limitations": list(quality.limitations),
         "bars_used": quality.bars_used,
@@ -154,6 +182,7 @@ def _serialize_result(result: EngineResult) -> dict[str, Any]:
         "duplicates_removed": quality.duplicates_removed,
         "first_day": None,
         "last_day": None,
+        "last_closed_close_time_utc": None,
         "snapshot_id": None,
         "content_hash": None,
         "bars": [],
@@ -161,6 +190,7 @@ def _serialize_result(result: EngineResult) -> dict[str, Any]:
     if snapshot is not None and snapshot.bars:
         payload["first_day"] = snapshot.bars[0].open_time_utc.date().isoformat()
         payload["last_day"] = snapshot.bars[-1].open_time_utc.date().isoformat()
+        payload["last_closed_close_time_utc"] = snapshot.bars[-1].close_time_utc.isoformat()
         payload["snapshot_id"] = snapshot.snapshot_id
         payload["content_hash"] = snapshot.content_hash
         payload["bars"] = [
@@ -178,27 +208,40 @@ def _serialize_result(result: EngineResult) -> dict[str, Any]:
     return payload
 
 
-def _run_report(req: _ReportRequest, *, clock: Clock) -> dict[str, Any]:
+def _run_report(
+    req: _ReportRequest,
+    *,
+    clock: Clock,
+    binance_base_url: str = _DEFAULT_BINANCE_BASE_URL,
+) -> dict[str, Any]:
     import tempfile
 
     tmp_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="",
-            suffix=".csv",
-            delete=False,
-        ) as handle:
-            handle.write(req.csv_text)
-            tmp_path = Path(handle.name)
+        if req.source == "csv":
+            assert req.csv_text is not None
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="",
+                suffix=".csv",
+                delete=False,
+            ) as handle:
+                handle.write(req.csv_text)
+                tmp_path = Path(handle.name)
+            provider = CsvMarketDataProvider(
+                tmp_path,
+                symbol=req.symbol,
+                license=req.license,
+                clock=clock,
+            )
+        else:
+            provider = BinanceMarketDataProvider(
+                clock=clock,
+                symbols=_ALLOWED_BINANCE_SYMBOLS,
+                base_url=binance_base_url,
+            )
 
-        provider = CsvMarketDataProvider(
-            tmp_path,
-            symbol=req.symbol,
-            license=req.license,
-            clock=clock,
-        )
         spec = IntervalSpec(
             interval=_INTERVAL,
             duration=_DURATION,
@@ -218,7 +261,7 @@ def _run_report(req: _ReportRequest, *, clock: Clock) -> dict[str, Any]:
             bars=req.bars,
             currency=req.currency,
         )
-        return _serialize_result(result)
+        return _serialize_result(result, source=req.source, symbol=req.symbol, currency=req.currency)
     finally:
         if tmp_path is not None:
             try:
@@ -231,15 +274,16 @@ def build_report_payload(
     body: bytes,
     *,
     clock: Clock | None = None,
+    binance_base_url: str = _DEFAULT_BINANCE_BASE_URL,
 ) -> tuple[int, dict[str, Any]]:
     active_clock = clock if clock is not None else SystemClock()
     try:
-        request = _parse_report_request(body)
+        request_obj = _parse_report_request(body)
     except _RequestError as exc:
         return exc.status, {"ok": False, "error": exc.message}
 
     try:
-        payload = _run_report(request, clock=active_clock)
+        payload = _run_report(request_obj, clock=active_clock, binance_base_url=binance_base_url)
         return 200, payload
     except ProviderError as exc:
         return 422, {
@@ -358,7 +402,10 @@ class AmiNextHandler(BaseHTTPRequestHandler):
 
         body = self.rfile.read(content_length)
         clock = getattr(self.server, "clock", None)
-        status, payload = build_report_payload(body, clock=clock)
+        binance_base_url = getattr(self.server, "binance_base_url", _DEFAULT_BINANCE_BASE_URL)
+        status, payload = build_report_payload(
+            body, clock=clock, binance_base_url=binance_base_url
+        )
         self._send_json(status, payload)
 
 
@@ -367,6 +414,7 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     clock: Clock | None = None,
+    binance_base_url: str = _DEFAULT_BINANCE_BASE_URL,
 ) -> ThreadingHTTPServer:
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("El servidor solo puede enlazarse a localhost.")
@@ -376,16 +424,16 @@ def create_server(
     class _Handler(AmiNextHandler):
         pass
 
-    _Handler.clock = active_clock  # type: ignore[attr-defined]
     server = ThreadingHTTPServer((host, port), _Handler)
     server.clock = active_clock  # type: ignore[attr-defined]
+    server.binance_base_url = binance_base_url  # type: ignore[attr-defined]
     return server
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ami-next-ui",
-        description="Servidor local de la pantalla CSV de AMI NEXT (solo 127.0.0.1).",
+        description="Servidor local de la pantalla de AMI NEXT (solo 127.0.0.1).",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Host local (127.0.0.1).")
     parser.add_argument("--port", default=8765, type=int, help="Puerto local.")

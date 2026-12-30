@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import threading
@@ -213,7 +213,8 @@ def test_server_serves_index_and_rejects_bad_host() -> None:
 
     assert resp.status == 200
     assert "AMI NEXT" in body
-    assert "Informe CSV" in body
+    assert "Analisis de mercado" in body
+    assert "Ejecutar analisis" in body
 
 
 def test_server_rejects_bad_host_header() -> None:
@@ -307,3 +308,72 @@ def test_server_returns_404_for_unknown_path() -> None:
     assert resp.status == 404
     assert payload["ok"] is False
 
+
+
+def test_build_report_payload_binance_source_uses_local_server() -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    klines = [
+        [1704067200000, "10.0", "12.0", "9.0", "11.0", "100.5", 1704153599999, "x", 1, "0", "0", "0"],
+        [1704153600000, "11.0", "13.0", "10.0", "12.0", "110.5", 1704239999999, "x", 1, "0", "0", "0"],
+        [1704240000000, "12.0", "14.0", "11.0", "13.0", "120.5", 1704326399999, "x", 1, "0", "0", "0"],
+    ]
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = json.dumps(klines).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, fmt, *args):  # noqa: A003
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    thread = threading.Thread(target=server.handle_request, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    try:
+        clock = _FixedClock(datetime(2024, 1, 4, 1, 0, tzinfo=timezone.utc))
+        status, payload = build_report_payload(
+            json.dumps({
+                "source": "binance",
+                "symbol": "BTCUSDT",
+                "currency": "USDT",
+                "bars": 3,
+                "min_bars": 1,
+                "stale_after_days": 5000,
+            }).encode("utf-8"),
+            clock=clock,
+            binance_base_url=f"http://{host}:{port}",
+        )
+    finally:
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["source"] == "binance"
+    assert payload["provider_id"] == "binance_spot"
+    assert payload["source_type"] == "observed"
+    assert payload["quality_status"] == "ok"
+    assert payload["last_day"] == "2024-01-03"
+    assert payload["last_closed_close_time_utc"].startswith("2024-01-04")
+    assert len(payload["bars"]) == 3
+
+
+def test_build_report_payload_rejects_unknown_binance_symbol() -> None:
+    status, payload = build_report_payload(
+        json.dumps({
+            "source": "binance",
+            "symbol": "XRPUSDT",
+            "currency": "USDT",
+            "bars": 3,
+            "min_bars": 1,
+            "stale_after_days": 5,
+        }).encode("utf-8"),
+    )
+    assert status == 400
+    assert payload["ok"] is False
