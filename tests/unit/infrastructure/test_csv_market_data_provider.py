@@ -254,3 +254,146 @@ def test_recorrido_completo_con_market_data_engine_hasta_snapshot(
     assert result.snapshot.is_simulated is False
     assert result.snapshot.bars[0].open_time_utc == datetime(2026, 1, 1, tzinfo=_UTC)
     assert result.snapshot.bars[-1].close_time_utc == datetime(2026, 1, 6, tzinfo=_UTC)
+
+
+def test_archivo_vacio_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(tmp_path / "empty.csv", "")
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_separador_punto_y_coma_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "semi.csv",
+        "open_time_utc;open;high;low;close;volume\n2026-01-01;1;2;0.5;1.5;10\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_columnas_de_menos_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "less.csv",
+        "open_time_utc,open,high,low,close\n2026-01-01,1,2,0.5,1.5\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_columnas_de_mas_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "more.csv",
+        "open_time_utc,open,high,low,close,volume,extra\n"
+        "2026-01-01,1,2,0.5,1.5,10,99\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_fila_vacia_campos_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(tmp_path / "empty_fields.csv", _HEADER + "\n,,,,,\n")
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_fecha_formato_invalido_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "bad_date.csv",
+        _HEADER + "\n01/01/2026,1,2,0.5,1.5,10\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_fecha_inexistente_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "bad_date2.csv",
+        _HEADER + "\n2026-02-30,1,2,0.5,1.5,10\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_fecha_fuera_de_rango_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "bad_date3.csv",
+        _HEADER + "\n9999-12-31,1,2,0.5,1.5,10\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+@pytest.mark.parametrize("numero", ["", "NaN", "1e3", "1,000"])
+def test_numero_invalido_lanza_provider_protocol_error(
+    tmp_path: Path, numero: str
+) -> None:
+    path = _write_csv(
+        tmp_path / "bad_num.csv",
+        _HEADER + f"\n2026-01-01,{numero},2,0.5,1.5,10\n",
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_comillas_sin_cerrar_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "bad_quotes.csv",
+        _HEADER + '\n"2026-01-01,1,2,0.5,1.5,10\n',
+    )
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_archivo_utf16_lanza_provider_protocol_error(tmp_path: Path) -> None:
+    path = tmp_path / "utf16.csv"
+    path.write_bytes((_HEADER + "\n2026-01-01,1,2,0.5,1.5,10\n").encode("utf-16"))
+    provider = _provider(path)
+
+    with pytest.raises(ProviderProtocolError):
+        provider.fetch_candles(_request())
+
+
+def test_no_corrige_valores_incoherentes(tmp_path: Path) -> None:
+    # high < low y volumen negativo: el adaptador no corrige ni rellena.
+    path = _write_csv(
+        tmp_path / "incoherent.csv",
+        _HEADER + "\n2026-01-01,100,90,95,102,-1\n",
+    )
+    provider = _provider(path)
+
+    batch = provider.fetch_candles(_request())
+
+    assert len(batch.bars) == 1
+    assert batch.bars[0].high == Decimal("90")
+    assert batch.bars[0].low == Decimal("95")
+    assert batch.bars[0].volume == Decimal("-1")
+
+
+def test_csv_solo_cabecera_entrega_lote_vacio(tmp_path: Path) -> None:
+    path = _write_csv(tmp_path / "header_only.csv", _HEADER + "\n")
+    provider = _provider(path)
+
+    batch = provider.fetch_candles(_request())
+
+    assert batch.bars == ()
+    assert batch.provider_id == "csv_import"

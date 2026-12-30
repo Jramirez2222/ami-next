@@ -27,7 +27,7 @@ _DAY = timedelta(days=1)
 
 
 def _is_empty_row(row: list[str]) -> bool:
-    return len(row) == 0 or all(field.strip() == "" for field in row)
+    return len(row) == 0 or (len(row) == 1 and row[0].strip() == "")
 
 
 def _parse_decimal(value: str, *, line_no: int, column: str) -> Decimal:
@@ -59,6 +59,10 @@ def _parse_open_time(value: str, *, line_no: int) -> datetime:
         raise ProviderProtocolError(
             f"linea {line_no}: open_time_utc debe tener formato YYYY-MM-DD"
         ) from exc
+    if not (1900 <= parsed.year <= 2100):
+        raise ProviderProtocolError(
+            f"linea {line_no}: open_time_utc fuera de rango soportado"
+        )
     return parsed.replace(tzinfo=timezone.utc)
 
 
@@ -111,21 +115,21 @@ class CsvMarketDataProvider:
         try:
             with self._path.open("r", encoding="utf-8-sig", newline="") as handle:
                 return self._parse_rows(handle)
-        except FileNotFoundError as exc:
-            raise ProviderUnavailable(
-                f"archivo CSV no legible: {self._path}"
-            ) from exc
         except OSError as exc:
             raise ProviderUnavailable(
                 f"archivo CSV no legible: {self._path}"
             ) from exc
         except UnicodeDecodeError as exc:
-            raise ProviderUnavailable(
-                f"archivo CSV no legible: {self._path}"
+            raise ProviderProtocolError(
+                f"archivo CSV no es UTF-8 valido: {self._path}"
+            ) from exc
+        except csv.Error as exc:
+            raise ProviderProtocolError(
+                f"archivo CSV ilegible: {self._path}"
             ) from exc
 
     def _parse_rows(self, handle: object) -> list[tuple[int, ProviderBar, datetime]]:
-        reader = csv.reader(handle)  # type: ignore[arg-type]
+        reader = csv.reader(handle, strict=True)  # type: ignore[arg-type]
         rows: list[tuple[int, ProviderBar, datetime]] = []
         header_seen = False
 
