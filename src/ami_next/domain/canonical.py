@@ -1,4 +1,11 @@
-"""Serializacion canonica y hash de contenido (R-033, propuesta sujeta a R-021)."""
+"""Serializacion canonica y hash de contenido (R-033, propuesta sujeta a R-021).
+
+Formato v1 congelado (prefijo ami-next.content.v1). Cualquier cambio de
+serializacion exige prefijo nuevo (v2) y nunca se recalculan hashes v1; los
+snapshots v1 se siguen leyendo con el algoritmo v1. Las cadenas deben estar en
+NFC. La identidad fuerte es el content_hash completo y snapshot_id son 16
+caracteres hex del mismo hash. [PROPUESTA, decision D-0xx pendiente de firma].
+"""
 
 from __future__ import annotations
 
