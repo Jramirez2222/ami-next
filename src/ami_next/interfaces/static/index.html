@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AMI NEXT - Informe CSV</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M3 17l5-5 4 4 7-9"/>
+            <path d="M14 7h5v5"/>
+          </svg>
+        </div>
+        <div class="brand-name">
+          <strong>AMI NEXT</strong>
+          <span>Market Intelligence</span>
+        </div>
+      </div>
+
+      <div class="nav-group">ANALISIS</div>
+      <nav class="nav" aria-label="Navegacion principal">
+        <a class="nav-item active" href="#" data-view="csv">
+          <span class="nav-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19h16"/><path d="M7 16V9"/><path d="M12 16V5"/><path d="M17 16v-7"/></svg>
+          </span>
+          <span>Informe CSV</span>
+        </a>
+        <div class="nav-item soon" aria-disabled="true">
+          <span class="nav-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/></svg>
+          </span>
+          <span>Estructura</span>
+          <span class="tag">pronto</span>
+        </div>
+        <div class="nav-item soon" aria-disabled="true">
+          <span class="nav-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18"/><path d="M7 8h10"/><path d="M7 16h10"/></svg>
+          </span>
+          <span>Liquidez</span>
+          <span class="tag">pronto</span>
+        </div>
+        <div class="nav-item soon" aria-disabled="true">
+          <span class="nav-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="5" rx="1"/><rect x="4" y="14" width="16" height="5" rx="1"/></svg>
+          </span>
+          <span>Zonas</span>
+          <span class="tag">pronto</span>
+        </div>
+        <div class="nav-item soon" aria-disabled="true">
+          <span class="nav-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4v16"/><path d="M18 4v16"/><path d="M6 8h12"/><path d="M6 16h12"/></svg>
+          </span>
+          <span>FVG</span>
+          <span class="tag">pronto</span>
+        </div>
+        <div class="nav-item soon" aria-disabled="true">
+          <span class="nav-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12h3l2 5 4-10 2 5h5"/></svg>
+          </span>
+          <span>Indicadores</span>
+          <span class="tag">pronto</span>
+        </div>
+        <div class="nav-item soon" aria-disabled="true">
+          <span class="nav-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="12" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="18" cy="17" r="2"/><path d="M8 11l8-3"/><path d="M8 13l8 3"/></svg>
+          </span>
+          <span>Escenarios</span>
+          <span class="tag">pronto</span>
+        </div>
+      </nav>
+
+      <div class="nav-group">ASISTENTE</div>
+      <div class="nav-item soon" aria-disabled="true">
+        <span class="nav-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </span>
+        <span>Chat</span>
+        <span class="tag">pronto</span>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="foot-pill">LOCAL</div>
+        <p>Solo lectura. Sin red externa. Sin ordenes.</p>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="page-kicker">AMI NEXT / F2</div>
+          <h1>Analisis de velas CSV</h1>
+        </div>
+        <div class="topbar-right">
+          <span class="env-pill"><span class="dot"></span>127.0.0.1</span>
+          <span class="env-pill muted">Sin conexion externa</span>
+        </div>
+      </header>
+
+      <main class="content">
+        <section class="panel controls-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Cargar CSV</h2>
+              <p class="panel-sub">Lee un CSV local, lo procesa con el motor y muestra el informe de calidad. No se guardan datos.</p>
+            </div>
+          </div>
+
+          <form id="report-form" class="form-grid" novalidate>
+            <label class="field field-file">
+              <span>Archivo CSV</span>
+              <input id="csv-file" name="csv_file" type="file" accept=".csv,text/csv" required>
+              <small>Cabecera esperada: open_time_utc,open,high,low,close,volume</small>
+            </label>
+
+            <label class="field">
+              <span>Simbolo</span>
+              <input id="symbol" name="symbol" type="text" autocomplete="off" spellcheck="false" placeholder="Ej. BTCUSDT" required>
+            </label>
+
+            <label class="field">
+              <span>Moneda</span>
+              <input id="currency" name="currency" type="text" autocomplete="off" spellcheck="false" placeholder="Ej. USDT" required>
+            </label>
+
+            <label class="field">
+              <span>Velas solicitadas</span>
+              <input id="bars" name="bars" type="number" min="1" max="4999" step="1" inputmode="numeric" required>
+            </label>
+
+            <label class="field">
+              <span>Minimo de velas</span>
+              <input id="min-bars" name="min_bars" type="number" min="1" step="1" inputmode="numeric" required>
+            </label>
+
+            <label class="field">
+              <span>Antiguedad maxima (dias)</span>
+              <input id="stale-after-days" name="stale_after_days" type="number" min="0.000001" step="any" inputmode="decimal" required>
+            </label>
+
+            <div class="field actions">
+              <span class="label-spacer">&nbsp;</span>
+              <button id="submit-btn" type="submit" class="btn-primary">
+                <span class="btn-label">Procesar CSV</span>
+              </button>
+            </div>
+          </form>
+          <div id="form-error" class="form-error" role="alert" aria-live="polite"></div>
+        </section>
+
+        <section class="kpi-grid" aria-label="Resumen">
+          <article class="panel kpi">
+            <div class="kpi-label">Estado de calidad</div>
+            <div id="kpi-status" class="kpi-value"><span class="status-badge neutral">Sin datos</span></div>
+          </article>
+          <article class="panel kpi">
+            <div class="kpi-label">Velas en snapshot</div>
+            <div id="kpi-bars" class="kpi-value">-</div>
+          </article>
+          <article class="panel kpi">
+            <div class="kpi-label">Primer dia</div>
+            <div id="kpi-first" class="kpi-value">-</div>
+          </article>
+          <article class="panel kpi">
+            <div class="kpi-label">Ultimo dia</div>
+            <div id="kpi-last" class="kpi-value">-</div>
+          </article>
+        </section>
+
+        <section class="work-grid">
+          <article class="panel chart-panel">
+            <div class="panel-head row">
+              <div>
+                <h2>Grafico de velas y volumen</h2>
+                <p class="panel-sub">Se dibuja solo con las velas del snapshot.</p>
+              </div>
+              <div id="chart-meta" class="chart-meta">Sin snapshot</div>
+            </div>
+            <div id="chart-empty" class="chart-empty">
+              <p id="chart-empty-title" class="chart-empty-title">Sin grafico</p>
+              <p id="chart-empty-text" class="chart-empty-text">Carga un CSV valido para generar un snapshot.</p>
+            </div>
+            <div id="chart-wrap" class="chart-wrap" hidden>
+              <svg id="price-chart" class="chart-svg" viewBox="0 0 960 360" preserveAspectRatio="none" role="img" aria-label="Grafico de velas"></svg>
+              <svg id="volume-chart" class="chart-svg volume" viewBox="0 0 960 140" preserveAspectRatio="none" role="img" aria-label="Grafico de volumen"></svg>
+              <div id="chart-legend" class="chart-legend"></div>
+            </div>
+          </article>
+
+          <article class="panel details-panel">
+            <div class="panel-head">
+              <div>
+                <h2>Detalle del informe</h2>
+                <p class="panel-sub">Calidad, procedencia y trazabilidad.</p>
+              </div>
+            </div>
+
+            <div class="detail-block">
+              <div class="detail-label">Motivos / limitaciones</div>
+              <ul id="limitations" class="limitations">
+                <li class="muted">Sin datos.</li>
+              </ul>
+            </div>
+
+            <div class="detail-grid">
+              <div class="detail-item">
+                <div class="detail-label">Snapshot ID</div>
+                <div id="detail-snapshot" class="detail-value mono">-</div>
+              </div>
+              <div class="detail-item">
+                <div class="detail-label">Content hash</div>
+                <div id="detail-hash" class="detail-value mono">-</div>
+              </div>
+            </div>
+
+            <div class="detail-block">
+              <div class="detail-label">Modulos</div>
+              <div class="soon-grid">
+                <div class="soon-card"><span class="soon-name">Estructura</span><span class="soon-pill">pronto</span></div>
+                <div class="soon-card"><span class="soon-name">Liquidez</span><span class="soon-pill">pronto</span></div>
+                <div class="soon-card"><span class="soon-name">Zonas</span><span class="soon-pill">pronto</span></div>
+                <div class="soon-card"><span class="soon-name">FVG</span><span class="soon-pill">pronto</span></div>
+                <div class="soon-card"><span class="soon-name">Indicadores</span><span class="soon-pill">pronto</span></div>
+                <div class="soon-card"><span class="soon-name">Escenarios</span><span class="soon-pill">pronto</span></div>
+                <div class="soon-card"><span class="soon-name">Chat</span><span class="soon-pill">pronto</span></div>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="panel note-panel">
+          <p><strong>Nota:</strong> pantalla local de solo lectura. El informe usa el CSV indicado y el motor de AMI NEXT. No se guardan datos y no se realizan conexiones externas.</p>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
