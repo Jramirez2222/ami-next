@@ -12,11 +12,15 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytest
+
 from ami_next.domain import canonical
 from ami_next.domain.canonical import canonical_json, content_hash, short_id
+from ami_next.domain.errors import CanonicalizationError, DomainError, SnapshotIntegrityError
 from ami_next.domain.models.candle import Candle
 from ami_next.domain.models.provenance import Provenance
 from ami_next.domain.models.quality import QualityReport
+from ami_next.domain.models.snapshot import compose_payload
 from ami_next.domain.services.snapshot_factory import SnapshotFactory
 from ami_next.domain.values.interval import IntervalCatalog
 
@@ -199,3 +203,116 @@ def test_vector_7_snapshot_completo() -> None:
     # relacion snapshot_id / content_hash
     assert snapshot.snapshot_id == "snap-" + snapshot.content_hash[len("sha256:") :][:16]
     assert len(snapshot.snapshot_id) == 21
+
+
+# --- commit 2: NFC (R-021) ---
+
+
+def test_nfc_rechaza_cadena_descompuesta_como_valor() -> None:
+    # "cafe" + U+0301 (combining acute accent) = forma descompuesta
+    valor = {"s": "cafe\u0301"}
+    with pytest.raises(CanonicalizationError, match="NFC"):
+        canonical_json(valor)
+
+
+def test_nfc_rechaza_cadena_descompuesta_como_clave() -> None:
+    valor = {"cafe\u0301": "valor"}
+    with pytest.raises(CanonicalizationError, match="NFC"):
+        canonical_json(valor)
+
+
+def test_nfc_acepta_compuesta_y_hash_igual_vector_6() -> None:
+    valor = {"s": "caf\u00e9"}
+    assert canonical_json(valor) == V6_JSON
+    assert content_hash(valor) == V6_HASH
+
+
+def test_nfc_acepta_ascii_y_cadena_vacia() -> None:
+    assert canonical_json({"a": "ASCII_only-123", "b": ""}) == '{"a":"ASCII_only-123","b":""}'
+
+
+def test_surrogate_suelto_sigue_dando_error_de_codificacion() -> None:
+    # U+D800 es un surrogate suelto: no codificable en UTF-8.
+    valor = {"s": "bad\ud800"}
+    with pytest.raises(CanonicalizationError, match="UTF-8"):
+        canonical_json(valor)
+
+
+def test_nfc_metadata_no_nfc_rechazada_por_snapshot_factory() -> None:
+    factory = SnapshotFactory(
+        contract_version="0.1.0",
+        interval_catalog=IntervalCatalog(("1d",)),
+    )
+    candle = Candle(
+        open_time_utc=datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc),
+        close_time_utc=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc),
+        available_at_utc=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc),
+        open=Decimal("100"),
+        high=Decimal("110"),
+        low=Decimal("90"),
+        close=Decimal("105"),
+        volume=Decimal("1000"),
+        currency="USDT",
+        provider="golden",
+        is_simulated=False,
+    )
+    provenance = Provenance(
+        source_type="observed",
+        provider="golden",
+        license="CC0",
+        fetched_at_utc=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc),
+        is_simulated=False,
+    )
+    quality = QualityReport(
+        quality_status="ok",
+        staleness_minutes=0,
+        bars_used=1,
+        provenance=provenance,
+        is_simulated=False,
+        gaps_detected=0,
+        duplicates_removed=0,
+        limitations=(),
+    )
+    with pytest.raises(DomainError) as exc_info:
+        factory.build(
+            symbol="BTCUSDT",
+            interval="1d",
+            bars=(candle,),
+            provider="golden",
+            provenance=provenance,
+            quality=quality,
+            as_of_utc=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc),
+            ingested_at_utc=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc),
+            is_simulated=False,
+            metadata={"note": "cafe\u0301"},
+        )
+    assert isinstance(exc_info.value, CanonicalizationError)
+    assert "NFC" in str(exc_info.value)
+
+
+def test_nfc_rehydrate_payload_no_nfc_lanza_snapshot_integrity_error() -> None:
+    snapshot = _snapshot_vector_7()
+    payload = compose_payload(
+        symbol=snapshot.symbol,
+        interval=snapshot.interval,
+        bars=snapshot.bars,
+        provider=snapshot.provider,
+        provenance=snapshot.provenance,
+        quality=snapshot.quality,
+        market_ts_utc=snapshot.market_ts_utc,
+        ingested_at_utc=snapshot.ingested_at_utc,
+        as_of_utc=snapshot.as_of_utc,
+        is_simulated=snapshot.is_simulated,
+        contract_version=snapshot.contract_version,
+        metadata=snapshot.metadata,
+    )
+    # Alteracion manual: se inserta cadena no NFC en metadata.
+    payload_malo = dict(payload)
+    payload_malo["metadata"] = {"note": "cafe\u0301"}
+
+    with pytest.raises(SnapshotIntegrityError, match="identidad canonica"):
+        SnapshotFactory.rehydrate(
+            payload_malo,
+            snapshot_id=snapshot.snapshot_id,
+            content_hash=snapshot.content_hash,
+        )

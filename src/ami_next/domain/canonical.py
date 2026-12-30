@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
@@ -27,6 +28,8 @@ def _require_utf8_text(value: str, context: str) -> str:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise CanonicalizationError(f"{context}: texto no codificable en UTF-8") from exc
+    if unicodedata.normalize("NFC", value) != value:
+        raise CanonicalizationError(f"{context}: texto no normalizado NFC")
     return value
 
 
