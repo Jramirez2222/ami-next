@@ -71,6 +71,9 @@
                 <select id="symbol-select">
                   <option value="BTCUSDT">BTCUSDT</option>
                   <option value="ETHUSDT">ETHUSDT</option>
+                  <option value="BNBUSDT">BNBUSDT</option>
+                  <option value="SOLUSDT">SOLUSDT</option>
+                  <option value="XRPUSDT">XRPUSDT</option>
                 </select>
               </label>
               <div class="field">
@@ -96,15 +99,15 @@
 
             <label class="field">
               <span>Velas solicitadas</span>
-              <input id="bars" name="bars" type="number" min="1" max="999" step="1" inputmode="numeric" required>
+              <input id="bars" name="bars" type="number" min="1" max="999" step="1" inputmode="numeric" value="120" required>
             </label>
             <label class="field">
               <span>Minimo de velas</span>
-              <input id="min-bars" name="min_bars" type="number" min="1" step="1" inputmode="numeric" required>
+              <input id="min-bars" name="min_bars" type="number" min="1" step="1" inputmode="numeric" value="100" required>
             </label>
             <label class="field">
               <span>Antiguedad maxima (dias)</span>
-              <input id="stale-after-days" name="stale_after_days" type="number" min="0.000001" step="any" inputmode="decimal" required>
+              <input id="stale-after-days" name="stale_after_days" type="number" min="0.000001" step="any" inputmode="decimal" value="2" required>
             </label>
 
             <div class="field actions">

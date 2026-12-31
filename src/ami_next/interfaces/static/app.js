@@ -40,6 +40,12 @@
 
   var MAX_CSV_BYTES = 2000000;
   var currentSource = "binance";
+  // Binance inicia con 120/100/2 por decision del propietario (D-0xx pendiente);
+  // CSV conserva campos vacios obligatorios. Se guardan ediciones por pestana.
+  var commonValuesBySource = {
+    binance: { bars: barsInput.value, min_bars: minBarsInput.value, stale_after_days: staleInput.value },
+    csv: { bars: "", min_bars: "", stale_after_days: "" }
+  };
   var renderedBars = [];
   var chartGeom = null;
 
@@ -450,7 +456,20 @@
   }
 
   function setSource(source) {
+    if (source !== currentSource && commonValuesBySource[currentSource]) {
+      commonValuesBySource[currentSource] = {
+        bars: barsInput.value,
+        min_bars: minBarsInput.value,
+        stale_after_days: staleInput.value
+      };
+    }
     currentSource = source;
+    var savedCommon = commonValuesBySource[source];
+    if (savedCommon) {
+      barsInput.value = savedCommon.bars;
+      minBarsInput.value = savedCommon.min_bars;
+      staleInput.value = savedCommon.stale_after_days;
+    }
     var isBinance = source === "binance";
     tabBinance.classList.toggle("active", isBinance);
     tabCsv.classList.toggle("active", !isBinance);

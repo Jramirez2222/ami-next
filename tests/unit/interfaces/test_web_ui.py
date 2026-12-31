@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from pathlib import Path
 
@@ -368,7 +368,7 @@ def test_build_report_payload_rejects_unknown_binance_symbol() -> None:
     status, payload = build_report_payload(
         json.dumps({
             "source": "binance",
-            "symbol": "XRPUSDT",
+            "symbol": "DOGEUSDT",
             "currency": "USDT",
             "bars": 3,
             "min_bars": 1,
@@ -377,6 +377,8 @@ def test_build_report_payload_rejects_unknown_binance_symbol() -> None:
     )
     assert status == 400
     assert payload["ok"] is False
+    for allowed in ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"):
+        assert allowed in str(payload["error"])
 
 def test_build_report_payload_rejects_binance_bars_over_999() -> None:
     # engine requests bars+1 and Binance API max is 1000, so 1000 bars would fail.
@@ -463,3 +465,98 @@ def test_index_html_hides_csv_fields_by_default_and_css_honors_hidden() -> None:
 
     # Regression: author CSS must not override the hidden attribute.
     assert "[hidden] { display: none !important; }" in css
+
+
+def test_binance_selector_symbols_and_initial_defaults_editable() -> None:
+    from html.parser import HTMLParser
+    from ami_next.interfaces import web as web_mod
+
+    expected_symbols = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"]
+    assert list(web_mod._ALLOWED_BINANCE_SYMBOLS) == expected_symbols
+
+    class _FormParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.in_symbol_select = False
+            self.option_values: list[str] = []
+            self.inputs: dict[str, dict[str, str | None]] = {}
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr = dict(attrs)
+            if tag == "select" and attr.get("id") == "symbol-select":
+                self.in_symbol_select = True
+            elif tag == "option" and self.in_symbol_select:
+                value = attr.get("value")
+                if value is not None:
+                    self.option_values.append(value)
+            elif tag == "input" and attr.get("id"):
+                self.inputs[str(attr["id"])] = attr
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag == "select":
+                self.in_symbol_select = False
+
+    html = (Path(web_mod._STATIC_DIR) / "index.html").read_text(encoding="utf-8")
+    parser = _FormParser()
+    parser.feed(html)
+
+    assert parser.option_values == expected_symbols
+
+    expected_defaults = {"bars": "120", "min-bars": "100", "stale-after-days": "2"}
+    for input_id, initial in expected_defaults.items():
+        attrs = parser.inputs[input_id]
+        assert attrs.get("value") == initial
+        assert "disabled" not in attrs
+        assert "readonly" not in attrs
+
+
+def test_build_report_payload_accepts_all_five_binance_symbols_local_server() -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    klines = []
+    base_ms = 1704067200000  # 2024-01-01T00:00:00Z
+    for i in range(121):
+        ms = base_ms + i * 86400000
+        klines.append([ms, "10.0", "12.0", "9.0", "11.0", "100.0", ms + 86399999, "x", 1, "0", "0", "0"])
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = json.dumps(klines).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):  # noqa: A003
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    try:
+        last_open_ms = base_ms + 120 * 86400000
+        clock = _FixedClock(datetime.fromtimestamp(last_open_ms / 1000, tz=timezone.utc) + timedelta(days=1, hours=1))
+        for symbol in ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"):
+            status, payload = build_report_payload(
+                json.dumps({
+                    "source": "binance",
+                    "symbol": symbol,
+                    "currency": "USDT",
+                    "bars": 120,
+                    "min_bars": 100,
+                    "stale_after_days": 2,
+                }).encode("utf-8"),
+                clock=clock,
+                binance_base_url=f"http://{host}:{port}",
+            )
+            assert status == 200, payload
+            assert payload["ok"] is True
+            assert payload["symbol"] == symbol
+            assert payload["snapshot_id"]
+            assert payload["quality_status"] == "ok"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

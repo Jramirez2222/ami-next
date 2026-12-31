@@ -47,7 +47,13 @@ _MAX_CSV_BYTES = 2_000_000
 _MAX_BODY_BYTES = _MAX_CSV_BYTES + 65_536
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DEFAULT_BINANCE_BASE_URL = "https://api.binance.com"
-_ALLOWED_BINANCE_SYMBOLS = ("BTCUSDT", "ETHUSDT")
+_ALLOWED_BINANCE_SYMBOLS = (
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "SOLUSDT",
+    "XRPUSDT",
+)
 # Binance klines max limit is 1000; engine requests bars+1, so max bars = 999.
 _MAX_BINANCE_BARS = 999
 

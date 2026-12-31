@@ -149,7 +149,27 @@ def test_fetch_candles_sends_expected_query() -> None:
 def test_rejects_unsupported_symbol() -> None:
     provider = _make_provider("http://127.0.0.1:9")
     with pytest.raises(UnsupportedRequest):
-        provider.fetch_candles(CandleRequest(symbol="XRPUSDT", interval="1d", limit=1))
+        provider.fetch_candles(CandleRequest(symbol="DOGEUSDT", interval="1d", limit=1))
+
+
+@pytest.mark.parametrize(
+    "symbol", ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"]
+)
+def test_default_allowed_symbols_fetch_from_local_server(symbol: str) -> None:
+    class H(_Handler):
+        response_status = 200
+        response_body = json.dumps(_sample_klines()).encode("utf-8")
+
+    server, base_url = _start_server(H)
+    try:
+        provider = _make_provider(base_url)
+        batch = provider.fetch_candles(
+            CandleRequest(symbol=symbol, interval="1d", limit=2)
+        )
+    finally:
+        server.server_close()
+    assert batch.symbol == symbol
+    assert len(batch.bars) == 2
 
 
 def test_rejects_unsupported_interval() -> None:
