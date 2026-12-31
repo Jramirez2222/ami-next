@@ -377,3 +377,70 @@ def test_build_report_payload_rejects_unknown_binance_symbol() -> None:
     )
     assert status == 400
     assert payload["ok"] is False
+
+def test_build_report_payload_rejects_binance_bars_over_999() -> None:
+    # engine requests bars+1 and Binance API max is 1000, so 1000 bars would fail.
+    status, payload = build_report_payload(
+        json.dumps({
+            "source": "binance",
+            "symbol": "BTCUSDT",
+            "currency": "USDT",
+            "bars": 1000,
+            "min_bars": 1,
+            "stale_after_days": 5,
+        }).encode("utf-8"),
+    )
+    assert status == 400
+    assert payload["ok"] is False
+    assert "999" in str(payload["error"])
+
+
+def test_build_report_payload_accepts_binance_999_bars() -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    # 1000 klines returned for limit 1000 (bars+1) scenario; we request 999 bars.
+    klines = []
+    base_ms = 1704067200000  # 2024-01-01
+    for i in range(1000):
+        ms = base_ms + i * 86400000
+        klines.append([ms, "10.0", "12.0", "9.0", "11.0", "100.0", ms + 86399999, "x", 1, "0", "0", "0"])
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = json.dumps(klines).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, fmt, *args):  # noqa: A003
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    thread = threading.Thread(target=server.handle_request, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    try:
+        # last close for index 999 is 2024-01-01+1000d? compute: 2024-01-01 + 999 days = 2026-09-26, close 2026-09-27
+        clock = _FixedClock(datetime(2026, 9, 27, 1, 0, tzinfo=timezone.utc))
+        status, payload = build_report_payload(
+            json.dumps({
+                "source": "binance",
+                "symbol": "BTCUSDT",
+                "currency": "USDT",
+                "bars": 999,
+                "min_bars": 1,
+                "stale_after_days": 5000,
+            }).encode("utf-8"),
+            clock=clock,
+            binance_base_url=f"http://{host}:{port}",
+        )
+    finally:
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["quality_status"] == "ok"
+    assert payload["bars_used"] == 999

@@ -48,6 +48,8 @@ _MAX_BODY_BYTES = _MAX_CSV_BYTES + 65_536
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DEFAULT_BINANCE_BASE_URL = "https://api.binance.com"
 _ALLOWED_BINANCE_SYMBOLS = ("BTCUSDT", "ETHUSDT")
+# Binance klines max limit is 1000; engine requests bars+1, so max bars = 999.
+_MAX_BINANCE_BARS = 999
 
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -137,6 +139,14 @@ def _parse_report_request(body: bytes) -> _ReportRequest:
             "Simbolo no permitido para Binance. Usa: " + ", ".join(_ALLOWED_BINANCE_SYMBOLS),
         )
 
+    bars = _expect_int(data, "bars")
+    if source == "binance" and bars > _MAX_BINANCE_BARS:
+        raise _RequestError(
+            400,
+            f"Binance permite maximo {_MAX_BINANCE_BARS} velas por consulta "
+            f"(la API acepta hasta 1000 y el motor pide bars+1).",
+        )
+
     csv_text: str | None = None
     if source == "csv":
         raw_csv = data.get("csv_text")
@@ -155,7 +165,7 @@ def _parse_report_request(body: bytes) -> _ReportRequest:
         csv_text=csv_text,
         symbol=symbol,
         currency=_expect_str(data, "currency"),
-        bars=_expect_int(data, "bars"),
+        bars=bars,
         min_bars=_expect_int(data, "min_bars"),
         stale_after_days=stale_after_days,
         license=_expect_str(data, "license") if data.get("license") else _DEFAULT_LICENSE,

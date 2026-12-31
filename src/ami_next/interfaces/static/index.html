@@ -56,11 +56,11 @@
           <div class="panel-head row">
             <div>
               <h2>Fuente de datos</h2>
-              <p class="panel-sub">Binance (publico, solo lectura) o CSV local. La red se usa solo al pulsar "Ejecutar analisis".</p>
+              <p class="panel-sub">La red se usa solo al pulsar "Ejecutar analisis" en Binance.</p>
             </div>
             <div class="source-tabs" role="tablist" aria-label="Fuente">
-              <button type="button" class="tab active" id="tab-binance" data-source="binance">Binance</button>
-              <button type="button" class="tab" id="tab-csv" data-source="csv">CSV local</button>
+              <button type="button" class="tab active" id="tab-binance" data-source="binance" role="tab" aria-selected="true">Binance</button>
+              <button type="button" class="tab" id="tab-csv" data-source="csv" role="tab" aria-selected="false">CSV</button>
             </div>
           </div>
 
@@ -73,17 +73,16 @@
                   <option value="ETHUSDT">ETHUSDT</option>
                 </select>
               </label>
-              <label class="field">
+              <div class="field">
                 <span>Moneda</span>
-                <input id="binance-currency" type="text" value="USDT" autocomplete="off" spellcheck="false" required>
-              </label>
+                <div class="fixed-value" id="binance-currency-label">USDT (fija)</div>
+              </div>
             </div>
 
             <div id="csv-fields" class="source-fields" hidden>
               <label class="field field-file">
                 <span>Archivo CSV</span>
                 <input id="csv-file" name="csv_file" type="file" accept=".csv,text/csv">
-                <small>Cabecera: open_time_utc,open,high,low,close,volume</small>
               </label>
               <label class="field">
                 <span>Simbolo</span>
@@ -97,7 +96,7 @@
 
             <label class="field">
               <span>Velas solicitadas</span>
-              <input id="bars" name="bars" type="number" min="1" max="1000" step="1" inputmode="numeric" required>
+              <input id="bars" name="bars" type="number" min="1" max="999" step="1" inputmode="numeric" required>
             </label>
             <label class="field">
               <span>Minimo de velas</span>
@@ -110,12 +109,14 @@
 
             <div class="field actions">
               <span class="label-spacer">&nbsp;</span>
-              <button id="submit-btn" type="submit" class="btn-primary">
-                <span class="btn-label">Ejecutar analisis</span>
-              </button>
+              <div class="action-row">
+                <button id="submit-btn" type="submit" class="btn-primary">
+                  <span class="btn-label">Ejecutar analisis</span>
+                </button>
+                <div id="form-error" class="form-error-inline" role="alert" aria-live="polite"></div>
+              </div>
             </div>
           </form>
-          <div id="form-error" class="form-error" role="alert" aria-live="polite"></div>
         </section>
 
         <section class="kpi-grid" aria-label="Resumen">
@@ -146,19 +147,17 @@
               </div>
               <div id="chart-meta" class="chart-meta">Sin snapshot</div>
             </div>
-
             <div id="hover-detail" class="hover-detail" aria-live="polite">
               <span class="hover-hint">Detalle de vela: pasa el cursor sobre el grafico.</span>
             </div>
-
             <div id="chart-empty" class="chart-empty">
               <p id="chart-empty-title" class="chart-empty-title">Sin grafico</p>
               <p id="chart-empty-text" class="chart-empty-text">Ejecuta un analisis para generar un snapshot.</p>
             </div>
             <div id="chart-wrap" class="chart-wrap" hidden>
               <div class="chart-scroll">
-                <svg id="price-chart" class="chart-svg" viewBox="0 0 1200 420" preserveAspectRatio="none" role="img" aria-label="Grafico de velas"></svg>
-                <svg id="volume-chart" class="chart-svg volume" viewBox="0 0 1200 160" preserveAspectRatio="none" role="img" aria-label="Grafico de volumen"></svg>
+                <svg id="price-chart" class="chart-svg" viewBox="0 0 1200 380" preserveAspectRatio="none" role="img" aria-label="Grafico de velas"></svg>
+                <svg id="volume-chart" class="chart-svg volume" viewBox="0 0 1200 140" preserveAspectRatio="none" role="img" aria-label="Grafico de volumen"></svg>
               </div>
               <div id="chart-legend" class="chart-legend"></div>
             </div>
@@ -172,7 +171,6 @@
                   <p class="panel-sub">Informe del motor. Sin senales ni cifras inventadas.</p>
                 </div>
               </div>
-
               <div class="detail-block">
                 <div class="detail-label">Fuente / proveedor</div>
                 <div id="detail-source" class="detail-value">-</div>
@@ -185,24 +183,11 @@
                 <div class="detail-label">Motivos / limitaciones</div>
                 <ul id="limitations" class="limitations"><li class="muted">Sin datos.</li></ul>
               </div>
-
               <div class="detail-grid">
-                <div class="detail-item">
-                  <div class="detail-label">Snapshot ID</div>
-                  <div id="detail-snapshot" class="detail-value mono">-</div>
-                </div>
-                <div class="detail-item">
-                  <div class="detail-label">Content hash</div>
-                  <div id="detail-hash" class="detail-value mono">-</div>
-                </div>
-                <div class="detail-item">
-                  <div class="detail-label">Primer dia</div>
-                  <div id="detail-first" class="detail-value">-</div>
-                </div>
-                <div class="detail-item">
-                  <div class="detail-label">Ultimo dia</div>
-                  <div id="detail-last" class="detail-value">-</div>
-                </div>
+                <div class="detail-item"><div class="detail-label">Snapshot ID</div><div id="detail-snapshot" class="detail-value mono">-</div></div>
+                <div class="detail-item"><div class="detail-label">Content hash</div><div id="detail-hash" class="detail-value mono">-</div></div>
+                <div class="detail-item"><div class="detail-label">Primer dia</div><div id="detail-first" class="detail-value">-</div></div>
+                <div class="detail-item"><div class="detail-label">Ultimo dia</div><div id="detail-last" class="detail-value">-</div></div>
               </div>
             </article>
 
@@ -223,10 +208,6 @@
               </div>
             </article>
           </div>
-        </section>
-
-        <section class="panel note-panel">
-          <p><strong>Nota:</strong> pantalla local de solo lectura. Los datos se obtienen solo al ejecutar el analisis (Binance publico o CSV local). El grafico usa unicamente las velas del snapshot. No se guardan datos, no hay conexion de fondo y no se realizan ordenes.</p>
         </section>
       </main>
     </div>

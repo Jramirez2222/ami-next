@@ -7,7 +7,7 @@
   var binanceFields = document.getElementById("binance-fields");
   var csvFields = document.getElementById("csv-fields");
   var symbolSelect = document.getElementById("symbol-select");
-  var binanceCurrency = document.getElementById("binance-currency");
+  var binanceCurrencyLabel = document.getElementById("binance-currency-label");
   var fileInput = document.getElementById("csv-file");
   var csvSymbol = document.getElementById("csv-symbol");
   var csvCurrency = document.getElementById("csv-currency");
@@ -52,7 +52,7 @@
   function setBusy(busy) {
     submitBtn.disabled = busy;
     var label = submitBtn.querySelector(".btn-label");
-    if (label) { setText(label, busy ? "Procesando..." : "Ejecutar analisis"); }
+    if (label) { setText(label, busy ? "Consultando..." : "Ejecutar analisis"); }
   }
 
   function makeStatusBadge(status) {
@@ -151,7 +151,8 @@
 
   function renderPriceChart(bars) {
     clearNode(priceChart);
-    var width = 1200, height = 420;
+    var width = 1200, height = 380;
+    priceChart.setAttribute("viewBox", "0 0 1200 380");
     var margin = { top: 18, right: 78, bottom: 30, left: 10 };
     var plotW = width - margin.left - margin.right;
     var plotH = height - margin.top - margin.bottom;
@@ -202,7 +203,8 @@
 
   function renderVolumeChart(bars, geom) {
     clearNode(volumeChart);
-    var width = 1200, height = 160;
+    var width = 1200, height = 140;
+    volumeChart.setAttribute("viewBox", "0 0 1200 140");
     var margin = { top: 12, right: 78, bottom: 24, left: 10 };
     var plotW = width - margin.left - margin.right;
     var plotH = height - margin.top - margin.bottom;
@@ -385,13 +387,11 @@
     var common = getCommonPayload();
     if (currentSource === "binance") {
       var symbol = symbolSelect.value.trim();
-      var currency = binanceCurrency.value.trim();
       if (!symbol) throw new Error("Selecciona un activo.");
-      if (!currency) throw new Error("La moneda es obligatoria.");
       return {
         source: "binance",
         symbol: symbol,
-        currency: currency,
+        currency: "USDT",
         bars: common.bars,
         min_bars: common.min_bars,
         stale_after_days: common.stale_after_days
@@ -458,8 +458,9 @@
     tabCsv.setAttribute("aria-selected", !isBinance ? "true" : "false");
     binanceFields.hidden = !isBinance;
     csvFields.hidden = isBinance;
-    // max bars: Binance max 1000; CSV up to 4999
-    barsInput.max = isBinance ? "1000" : "4999";
+    // Binance API max 1000 y el motor pide bars+1 => maximo 999 velas.
+    barsInput.max = isBinance ? "999" : "4999";
+    hideError();
   }
 
   tabBinance.addEventListener("click", function () { setSource("binance"); });
