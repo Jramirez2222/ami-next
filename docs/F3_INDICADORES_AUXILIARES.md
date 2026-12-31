@@ -147,7 +147,7 @@ realiza en `Decimal` dentro de `with localcontext() as ctx: ctx.prec = 28`.
 
 ### 3.6 Annualización: 365 frente a 252 (`resolve_periods_per_year`)
 
-Replica la convención de `analyzer._periods_per_year` en el ámbito diario:
+Regla de annualización diaria:
 
 - **`365`** (cripto spot 24/7, 365 días de calendario) cuando `interval == "1d"` y
   (`source == "binance"` o el símbolo en mayúsculas termina en `USDT` o `USDC`).
