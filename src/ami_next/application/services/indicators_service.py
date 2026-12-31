@@ -25,7 +25,7 @@ _FORMAT_PRECISION = 50
 
 
 def resolve_periods_per_year(symbol: str, interval: str, source: str = "") -> int:
-    """Periodos por ano para annualizar la volatilidad diaria (convencin estable).
+    """Periodos por ano para annualizar la volatilidad diaria.
 
     - ``interval == "1d"`` y cripto spot (``source == "binance"`` o simbolo
       terminado en ``USDT``/``USDC``): 365 dias de calendario (cripto 24/7).

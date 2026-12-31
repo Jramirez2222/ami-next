@@ -93,7 +93,7 @@ def compute_auxiliary_indicators(
 
     ``periods_per_year`` anualiza la volatilidad (365 cripto 1d, 252 sesiones).
     Las series tienen longitud ``len(closes)`` y estan alineadas por indice de
-    vela. El valor escalar de MACD es la linea MACD (según la definición oficial); la senal y
+    vela. El valor escalar de MACD es la linea MACD; la senal y
     el histograma real se exponen ademas en campos propios.
     """
     ema20_series_v = ema_series(closes, 20)

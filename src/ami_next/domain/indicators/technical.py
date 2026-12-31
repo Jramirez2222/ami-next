@@ -16,7 +16,7 @@ Detalle por formula (documentado tambien en docs/F3_INDICADORES_AUXILIARES.md):
   ``EMA_i = alpha*C_i + (1-alpha)*EMA_{i-1}``. La serie grafica devuelve ``None``
   en ``i < s - 1`` (calentamiento no dibujado) pero cada elemento no nulo en ``i``
   es la EMA recursiva exacta desde la semilla ``C_0``. El valor escalar exige
-  ``n >= s`` cierres (mismo umbral por convención ``compute_indicators``).
+  ``n >= s`` cierres.
 - RSI(period): Wilder (``alpha = 1/period``). Exige ``period + 1`` cierres
   (15 para period=14). Con 14 deltas iniciales (velas 1..14), la media inicial
   de ganancias/perdidas es la media simple ``sum/period`` y el primer RSI
@@ -25,7 +25,7 @@ Detalle por formula (documentado tambien en docs/F3_INDICADORES_AUXILIARES.md):
   ``avg_loss == 0`` devuelve 50; si ``avg_loss == 0`` devuelve 100; en otro caso
   ``100 - 100 / (1 + avg_gain/avg_loss)``.
 - MACD(fast=12, slow=26, signal=9): exige ``slow + signal - 1`` cierres (34 por
-  defecto, mismo umbral doc 10 par. 2 ``macd_series``). Linea =
+  defecto, mismo umbral que doc 10 par. 2). Linea =
   ``EMA_fast - EMA_slow`` desde el indice ``slow - 1`` (vela 26, indice 25), con
   ambas EMA sembradas en ``C_0``. Senal = EMA(signal) de la linea MACD con
   semilla en el primer valor de linea (``sig[slow-1] = line[slow-1]``, no media
