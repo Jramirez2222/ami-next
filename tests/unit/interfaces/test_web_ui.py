@@ -444,3 +444,22 @@ def test_build_report_payload_accepts_binance_999_bars() -> None:
     assert payload["ok"] is True
     assert payload["quality_status"] == "ok"
     assert payload["bars_used"] == 999
+
+def test_index_html_hides_csv_fields_by_default_and_css_honors_hidden() -> None:
+    from ami_next.interfaces import web as web_mod
+
+    html = (Path(web_mod._STATIC_DIR) / "index.html").read_text(encoding="utf-8")
+    css = (Path(web_mod._STATIC_DIR) / "app.css").read_text(encoding="utf-8")
+
+    # Binance tab visible by default, CSV tab hidden.
+    assert 'id="binance-fields"' in html
+    assert 'id="csv-fields" class="source-fields" hidden' in html
+    assert 'id="tab-binance"' in html
+    assert 'id="tab-csv"' in html
+
+    # The page must not expose duplicated symbol/currency inputs for Binance.
+    assert 'id="binance-currency"' not in html
+    assert 'USDT (fija)' in html
+
+    # Regression: author CSS must not override the hidden attribute.
+    assert "[hidden] { display: none !important; }" in css
