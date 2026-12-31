@@ -36,9 +36,27 @@
   var priceChart = document.getElementById("price-chart");
   var volumeChart = document.getElementById("volume-chart");
   var chartLegend = document.getElementById("chart-legend");
+  var overlayStatus = document.getElementById("overlay-status");
   var hoverDetail = document.getElementById("hover-detail");
 
+  var indicatorsMeta = document.getElementById("indicators-meta");
+  var rsiPanelValue = document.getElementById("rsi-panel-value");
+  var rsiEmpty = document.getElementById("rsi-empty");
+  var rsiChart = document.getElementById("rsi-chart");
+  var macdPanelValues = document.getElementById("macd-panel-values");
+  var macdEmpty = document.getElementById("macd-empty");
+  var macdChart = document.getElementById("macd-chart");
+  var navIndicators = document.getElementById("nav-indicators");
+  var navAnalisis = document.getElementById("nav-analisis");
+
+  var overlayToggles = {
+    ema20: document.getElementById("toggle-ema20"),
+    ema50: document.getElementById("toggle-ema50"),
+    sma20: document.getElementById("toggle-sma20")
+  };
+
   var MAX_CSV_BYTES = 2000000;
+  var UNAVAILABLE_TEXT = "no disponible";
   var currentSource = "binance";
   // Binance inicia con 120/100/2 por decision del propietario (D-0xx pendiente);
   // CSV conserva campos vacios obligatorios. Se guardan ediciones por pestana.
@@ -47,10 +65,13 @@
     csv: { bars: "", min_bars: "", stale_after_days: "" }
   };
   var renderedBars = [];
+  var parsedChartBars = [];
   var chartGeom = null;
+  var lastIndicatorsDto = null;
+  var lastSourceDescription = "";
 
-  function setText(node, value) { node.textContent = value; }
-  function clearNode(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function setText(node, value) { if (node) node.textContent = value; }
+  function clearNode(node) { if (node) { while (node.firstChild) { node.removeChild(node.firstChild); } } }
 
   function showError(message) { setText(formError, message); formError.classList.add("show"); }
   function hideError() { setText(formError, ""); formError.classList.remove("show"); }
@@ -105,14 +126,12 @@
     clearNode(priceChart);
     clearNode(volumeChart);
     clearNode(chartLegend);
+    setText(overlayStatus, "");
     setText(chartMeta, "Sin snapshot");
     renderedBars = [];
+    parsedChartBars = [];
     chartGeom = null;
-    clearNode(hoverDetail);
-    var hint = document.createElement("span");
-    hint.className = "hover-hint";
-    setText(hint, "Detalle de vela: pasa el cursor sobre el grafico.");
-    hoverDetail.appendChild(hint);
+    setHoverDetail(null, -1);
   }
 
   function showChart() { chartEmpty.hidden = true; chartWrap.hidden = false; }
@@ -139,9 +158,45 @@
     return String(value);
   }
 
-  function renderLegend() {
+  function isOverlayEnabled(key) {
+    var box = overlayToggles[key];
+    return Boolean(box && box.checked);
+  }
+
+  function activeOverlayDrawList(indicatorsDto) {
+    var out = [];
+    var overlays = indicatorsDto && indicatorsDto.overlays ? indicatorsDto.overlays : {};
+    ["ema20", "ema50", "sma20"].forEach(function (key) {
+      var dto = overlays[key];
+      var enabled = isOverlayEnabled(key);
+      if (!enabled || !dto || !dto.available || !Array.isArray(dto.series)) return;
+      var numeric = dto.series.map(function (v) { return v === null || v === undefined ? NaN : finiteNumber(v); });
+      out.push({ key: key, label: dto.label || key.toUpperCase(), color: dto.color || "#60a5fa", values: numeric });
+    });
+    return out;
+  }
+
+  function renderOverlayStatus(indicatorsDto) {
+    if (!overlayStatus) return;
+    var notes = [];
+    var overlays = indicatorsDto && indicatorsDto.overlays ? indicatorsDto.overlays : null;
+    ["ema20", "ema50", "sma20"].forEach(function (key) {
+      if (!isOverlayEnabled(key)) return;
+      var dto = overlays ? overlays[key] : null;
+      if (!dto || !dto.available) {
+        var label = dto && dto.label ? dto.label : key.toUpperCase();
+        var reason = dto && dto.reason ? dto.reason : "sin snapshot de velas cerradas";
+        notes.push(label + ": " + UNAVAILABLE_TEXT + " (" + reason + ")");
+      }
+    });
+    setText(overlayStatus, notes.join("  |  "));
+  }
+
+  function renderLegend(overlaysToDraw) {
     clearNode(chartLegend);
-    [{ color: "#35c46a", label: "Alza" }, { color: "#ef5f5b", label: "Baja" }, { color: "#7f97ad", label: "Volumen" }].forEach(function (item) {
+    var items = [{ color: "#35c46a", label: "Alza" }, { color: "#ef5f5b", label: "Baja" }, { color: "#7f97ad", label: "Volumen" }];
+    (overlaysToDraw || []).forEach(function (o) { items.push({ color: o.color, label: o.label }); });
+    items.forEach(function (item) {
       var wrap = document.createElement("span");
       wrap.className = "legend-item";
       var swatch = document.createElement("span");
@@ -155,17 +210,23 @@
     });
   }
 
-  function renderPriceChart(bars) {
+  function renderPriceChart(bars, overlaysToDraw) {
     clearNode(priceChart);
     var width = 1200, height = 380;
     priceChart.setAttribute("viewBox", "0 0 1200 380");
     var margin = { top: 18, right: 78, bottom: 30, left: 10 };
     var plotW = width - margin.left - margin.right;
     var plotH = height - margin.top - margin.bottom;
-    var highs = bars.map(function (b) { return b.high; });
-    var lows = bars.map(function (b) { return b.low; });
-    var maxPrice = Math.max.apply(null, highs);
-    var minPrice = Math.min.apply(null, lows);
+    var maxPrice = Math.max.apply(null, bars.map(function (b) { return b.high; }));
+    var minPrice = Math.min.apply(null, bars.map(function (b) { return b.low; }));
+    (overlaysToDraw || []).forEach(function (o) {
+      o.values.forEach(function (v) {
+        if (Number.isFinite(v)) {
+          if (v > maxPrice) maxPrice = v;
+          if (v < minPrice) minPrice = v;
+        }
+      });
+    });
     if (maxPrice === minPrice) { var pad = Math.abs(maxPrice) * 0.01 || 1; maxPrice += pad; minPrice -= pad; }
     else { var padding = (maxPrice - minPrice) * 0.08; maxPrice += padding; minPrice -= padding; }
     function yFor(price) { return margin.top + ((maxPrice - price) / (maxPrice - minPrice)) * plotH; }
@@ -204,6 +265,29 @@
       }
     });
 
+    (overlaysToDraw || []).forEach(function (o) {
+      var points = [];
+      for (var i = 0; i < o.values.length && i < n; i += 1) {
+        var v = o.values[i];
+        if (!Number.isFinite(v)) continue;
+        var x = margin.left + (i + 0.5) * slot;
+        points.push(x.toFixed(2) + "," + yFor(v).toFixed(2));
+      }
+      if (points.length >= 2) {
+        priceChart.appendChild(svgEl("polyline", {
+          points: points.join(" "),
+          fill: "none",
+          stroke: o.color,
+          "stroke-width": "2",
+          "stroke-opacity": "0.95",
+          "stroke-linejoin": "round",
+          "vector-effect": "non-scaling-stroke",
+          "class": "overlay-line",
+          "data-indicator": o.key
+        }));
+      }
+    });
+
     return { width: width, margin: margin, plotW: plotW, n: n, slot: slot };
   }
 
@@ -238,24 +322,49 @@
     });
   }
 
-  function setHoverDetail(bar) {
+  function seriesDisplayAt(seriesDisplay, idx) {
+    if (!Array.isArray(seriesDisplay) || idx < 0 || idx >= seriesDisplay.length) return UNAVAILABLE_TEXT;
+    var val = seriesDisplay[idx];
+    return val === null || val === undefined || val === "" ? UNAVAILABLE_TEXT : String(val);
+  }
+
+  function setHoverDetail(bar, idx) {
     clearNode(hoverDetail);
-    if (!bar) {
+    if (!bar && (idx === undefined || idx < 0)) {
       var hint = document.createElement("span");
       hint.className = "hover-hint";
       setText(hint, "Detalle de vela: pasa el cursor sobre el grafico.");
       hoverDetail.appendChild(hint);
       return;
     }
-    var parts = [
-      "Fecha: " + shortDate(bar.open_time_utc),
-      "O: " + bar.open,
-      "H: " + bar.high,
-      "L: " + bar.low,
-      "C: " + bar.close,
-      "V: " + bar.volume,
-      "Cierre UTC: " + bar.close_time_utc
-    ];
+    var parts = [];
+    if (bar) {
+      parts = [
+        "Fecha: " + shortDate(bar.open_time_utc),
+        "O: " + bar.open,
+        "H: " + bar.high,
+        "L: " + bar.low,
+        "C: " + bar.close,
+        "V: " + bar.volume,
+        "Cierre UTC: " + bar.close_time_utc
+      ];
+    }
+    var dto = lastIndicatorsDto;
+    if (dto && dto.available && idx !== undefined && idx >= 0) {
+      var ov = dto.overlays || {};
+      var ema20 = ov.ema20 || {};
+      var ema50 = ov.ema50 || {};
+      var sma20 = ov.sma20 || {};
+      var rsi = dto.rsi || {};
+      var macd = dto.macd || {};
+      parts.push("EMA20: " + (isOverlayEnabled("ema20") ? seriesDisplayAt(ema20.series_display, idx) : "oculta"));
+      parts.push("EMA50: " + (isOverlayEnabled("ema50") ? seriesDisplayAt(ema50.series_display, idx) : "oculta"));
+      parts.push("SMA20: " + (isOverlayEnabled("sma20") ? seriesDisplayAt(sma20.series_display, idx) : "oculta"));
+      parts.push("RSI14: " + seriesDisplayAt(rsi.series_display, idx));
+      parts.push("MACD L/S/H: " + seriesDisplayAt(macd.line_series_display, idx) + " / " + seriesDisplayAt(macd.signal_series_display, idx) + " / " + seriesDisplayAt(macd.histogram_series_display, idx));
+    } else {
+      parts.push("Indicadores: " + UNAVAILABLE_TEXT);
+    }
     setText(hoverDetail, parts.join("  |  "));
   }
 
@@ -266,8 +375,225 @@
     if (!rect.width) return;
     var x = (evt.clientX - rect.left) * (chartGeom.width / rect.width);
     var idx = Math.floor((x - chartGeom.margin.left) / chartGeom.slot);
-    if (idx < 0 || idx >= renderedBars.length) { setHoverDetail(null); return; }
-    setHoverDetail(renderedBars[idx]);
+    if (idx < 0 || idx >= renderedBars.length) { setHoverDetail(null, -1); return; }
+    setHoverDetail(renderedBars[idx], idx);
+  }
+
+  function panelBarCount() {
+    if (renderedBars.length) return renderedBars.length;
+    if (lastIndicatorsDto && lastIndicatorsDto.n_bars) return lastIndicatorsDto.n_bars;
+    return 0;
+  }
+
+  function handlePanelHover(evt) {
+    var n = panelBarCount();
+    if (!n) { setHoverDetail(null, -1); return; }
+    var svg = evt.currentTarget;
+    var rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    var x = (evt.clientX - rect.left) * (1200 / rect.width);
+    var plotW = 1200 - 10 - 78;
+    var slot = plotW / n;
+    var idx = Math.floor((x - 10) / slot);
+    if (idx < 0 || idx >= n) { setHoverDetail(null, -1); return; }
+    setHoverDetail(renderedBars[idx] || null, idx);
+  }
+
+  function renderRsiPanel(rsiDto) {
+    clearNode(rsiChart);
+    if (!rsiDto || !rsiDto.available) {
+      rsiChart.hidden = true;
+      rsiEmpty.hidden = false;
+      setText(rsiPanelValue, rsiDto && rsiDto.display ? rsiDto.display : UNAVAILABLE_TEXT);
+      var reason = rsiDto && rsiDto.reason ? rsiDto.reason : "sin snapshot de velas cerradas";
+      setText(rsiEmpty, UNAVAILABLE_TEXT + " — " + reason);
+      return;
+    }
+    rsiEmpty.hidden = true;
+    rsiChart.hidden = false;
+    setText(rsiPanelValue, "RSI14: " + rsiDto.display);
+
+    var width = 1200, height = 200;
+    rsiChart.setAttribute("viewBox", "0 0 1200 200");
+    var margin = { left: 10, right: 78, top: 12, bottom: 24 };
+    var plotW = width - margin.left - margin.right;
+    var plotH = height - margin.top - margin.bottom;
+    var n = panelBarCount() || rsiDto.n_bars || rsiDto.series.length;
+    var slot = plotW / n;
+    function yFor(v) { return margin.top + ((100 - v) / 100) * plotH; }
+
+    [100, 70, 50, 30, 0].forEach(function (level) {
+      var y = yFor(level);
+      var ref = level === 70 || level === 30 || level === 50;
+      rsiChart.appendChild(svgEl("line", {
+        x1: margin.left, y1: y.toFixed(2), x2: margin.left + plotW, y2: y.toFixed(2),
+        stroke: level === 50 ? "#2a425c" : "#21344a",
+        "stroke-width": "1",
+        "stroke-dasharray": ref ? "5 4" : "none"
+      }));
+      var label = svgEl("text", { x: margin.left + plotW + 8, y: (y + 4).toFixed(2), fill: "#7f97ad", "font-size": "10" });
+      label.textContent = String(level);
+      rsiChart.appendChild(label);
+    });
+
+    var points = [];
+    rsiDto.series.forEach(function (v, i) {
+      if (v === null || v === undefined || i >= n) return;
+      var num = finiteNumber(v);
+      if (!Number.isFinite(num)) return;
+      var x = margin.left + (i + 0.5) * slot;
+      points.push(x.toFixed(2) + "," + yFor(num).toFixed(2));
+    });
+    if (points.length >= 2) {
+      rsiChart.appendChild(svgEl("polyline", {
+        points: points.join(" "),
+        fill: "none",
+        stroke: "#60a5fa",
+        "stroke-width": "2",
+        "stroke-linejoin": "round",
+        "vector-effect": "non-scaling-stroke",
+        "data-series": "rsi14"
+      }));
+    }
+  }
+
+  function renderMacdPanel(macdDto) {
+    clearNode(macdChart);
+    if (!macdDto || !macdDto.available) {
+      macdChart.hidden = true;
+      macdEmpty.hidden = false;
+      setText(macdPanelValues, "Linea: " + UNAVAILABLE_TEXT + " | Senal: " + UNAVAILABLE_TEXT + " | Histograma: " + UNAVAILABLE_TEXT);
+      var reason = macdDto && macdDto.reason ? macdDto.reason : "sin snapshot de velas cerradas";
+      setText(macdEmpty, UNAVAILABLE_TEXT + " — " + reason);
+      return;
+    }
+    macdEmpty.hidden = true;
+    macdChart.hidden = false;
+    setText(
+      macdPanelValues,
+      "Linea: " + macdDto.display + " | Senal: " + macdDto.signal_display + " | Histograma: " + macdDto.histogram_display
+    );
+
+    var width = 1200, height = 240;
+    macdChart.setAttribute("viewBox", "0 0 1200 240");
+    var margin = { left: 10, right: 78, top: 12, bottom: 22 };
+    var plotW = width - margin.left - margin.right;
+    var plotH = height - margin.top - margin.bottom;
+    var n = panelBarCount() || macdDto.n_bars || macdDto.line_series.length;
+    var slot = plotW / n;
+    var bound = 0;
+    [macdDto.line_series, macdDto.signal_series, macdDto.histogram_series].forEach(function (arr) {
+      (arr || []).forEach(function (v) {
+        if (v === null || v === undefined) return;
+        var num = Math.abs(finiteNumber(v));
+        if (Number.isFinite(num) && num > bound) bound = num;
+      });
+    });
+    if (!(bound > 0)) bound = 1;
+    function yFor(v) { return margin.top + ((bound - v) / (2 * bound)) * plotH; }
+    var yZero = yFor(0);
+
+    macdChart.appendChild(svgEl("line", { x1: margin.left, y1: yZero.toFixed(2), x2: margin.left + plotW, y2: yZero.toFixed(2), stroke: "#35506d", "stroke-width": "1" }));
+    [bound, 0, -bound].forEach(function (lvl) {
+      var label = svgEl("text", { x: margin.left + plotW + 8, y: (yFor(lvl) + 4).toFixed(2), fill: "#7f97ad", "font-size": "10" });
+      label.textContent = formatPrice(lvl);
+      macdChart.appendChild(label);
+    });
+
+    var barW = Math.max(1, Math.min(12, slot * 0.55));
+    macdDto.histogram_series.forEach(function (v, i) {
+      if (v === null || v === undefined || i >= n) return;
+      var num = finiteNumber(v);
+      if (!Number.isFinite(num)) return;
+      var x = margin.left + (i + 0.5) * slot - barW / 2;
+      var y = yFor(num);
+      var h = Math.max(1, Math.abs(y - yZero));
+      macdChart.appendChild(svgEl("rect", {
+        x: x.toFixed(2),
+        y: Math.min(y, yZero).toFixed(2),
+        width: barW.toFixed(2),
+        height: h.toFixed(2),
+        fill: num >= 0 ? "#35c46a" : "#ef5f5b",
+        "fill-opacity": "0.5",
+        "data-series": "macd-histogram"
+      }));
+    });
+
+    [["line_series", "macd-line", "#60a5fa"], ["signal_series", "macd-signal", "#f2b24a"]].forEach(function (spec) {
+      var arr = macdDto[spec[0]] || [];
+      var pts = [];
+      for (var i = 0; i < arr.length && i < n; i += 1) {
+        if (arr[i] === null || arr[i] === undefined) continue;
+        var num = finiteNumber(arr[i]);
+        if (!Number.isFinite(num)) continue;
+        var x = margin.left + (i + 0.5) * slot;
+        pts.push(x.toFixed(2) + "," + yFor(num).toFixed(2));
+      }
+      if (pts.length >= 2) {
+        macdChart.appendChild(svgEl("polyline", {
+          points: pts.join(" "),
+          fill: "none",
+          stroke: spec[2],
+          "stroke-width": "1.8",
+          "stroke-linejoin": "round",
+          "vector-effect": "non-scaling-stroke",
+          "data-series": spec[1]
+        }));
+      }
+    });
+  }
+
+  function renderIndicatorCards(indDto) {
+    var byKey = {};
+    if (indDto && Array.isArray(indDto.cards)) {
+      indDto.cards.forEach(function (card) { if (card && card.key) byKey[card.key] = card; });
+    }
+    var keys = ["ema20", "ema50", "sma20", "rsi14", "macd", "volatility_20d"];
+    keys.forEach(function (key) {
+      var card = byKey[key] || null;
+      var available = Boolean(card && card.available);
+      var root = document.querySelector('[data-indicator-card="' + key + '"]');
+      if (root) root.classList.toggle("is-missing", !available);
+      var valueNode = document.getElementById("ind-value-" + key);
+      setText(valueNode, available ? card.display : UNAVAILABLE_TEXT);
+      setText(document.getElementById("ind-reason-" + key), available ? "" : (card && card.reason ? card.reason : "sin snapshot de velas cerradas"));
+      var metaText = card ? ("min. " + card.required_bars + " velas cerradas · disponibles: " + (card.n_bars != null ? card.n_bars : 0)) : ("min. " + UNAVAILABLE_TEXT);
+      if (key === "macd") metaText += " · valor = linea MACD";
+      if (key === "volatility_20d" && indDto && indDto.periods_per_year) metaText += " · anualizacion " + indDto.periods_per_year + " dias";
+      setText(document.getElementById("ind-meta-" + key), metaText);
+      if (key === "macd") {
+        setText(document.getElementById("ind-signal-macd"), "Senal: " + (available ? card.signal_display : UNAVAILABLE_TEXT));
+        setText(document.getElementById("ind-hist-macd"), "Histograma: " + (available ? card.histogram_display : UNAVAILABLE_TEXT));
+      }
+    });
+  }
+
+  function renderIndicators(indDto, sourceDescription) {
+    lastIndicatorsDto = indDto && typeof indDto === "object" ? indDto : null;
+    lastSourceDescription = sourceDescription || "";
+    renderIndicatorCards(lastIndicatorsDto);
+
+    if (indicatorsMeta) {
+      if (lastIndicatorsDto && lastIndicatorsDto.available) {
+        var ppy = lastIndicatorsDto.periods_per_year ? " · anualizacion vol: " + lastIndicatorsDto.periods_per_year + "/ano" : "";
+        setText(indicatorsMeta, (lastSourceDescription ? lastSourceDescription + " | " : "") + "Ultima vela cerrada: " + (lastIndicatorsDto.last_closed_day || "-") + " · " + lastIndicatorsDto.n_bars + " velas cerradas" + ppy);
+      } else {
+        setText(indicatorsMeta, "Sin snapshot — indicadores no disponibles");
+      }
+    }
+
+    renderOverlayStatus(lastIndicatorsDto);
+    renderRsiPanel(lastIndicatorsDto ? lastIndicatorsDto.rsi : null);
+    renderMacdPanel(lastIndicatorsDto ? lastIndicatorsDto.macd : null);
+  }
+
+  function refreshOverlaysOnly() {
+    renderOverlayStatus(lastIndicatorsDto);
+    if (!parsedChartBars.length) return;
+    var toDraw = activeOverlayDrawList(lastIndicatorsDto);
+    chartGeom = renderPriceChart(parsedChartBars, toDraw);
+    renderVolumeChart(parsedChartBars, chartGeom);
+    renderLegend(toDraw);
   }
 
   function renderChart(bars, symbol, currency) {
@@ -296,15 +622,18 @@
     }
     if (parsed.length === 0) { showChartEmpty("Sin grafico", "No hay velas en el snapshot."); return; }
 
-    chartGeom = renderPriceChart(parsed);
+    parsedChartBars = parsed;
+    var toDraw = activeOverlayDrawList(lastIndicatorsDto);
+    chartGeom = renderPriceChart(parsed, toDraw);
     renderVolumeChart(parsed, chartGeom);
     renderedBars = parsed.map(function (b) {
       return { open_time_utc: b.open_time_utc, close_time_utc: b.close_time_utc, open: b.openStr, high: b.highStr, low: b.lowStr, close: b.closeStr, volume: b.volumeStr };
     });
-    renderLegend();
+    renderLegend(toDraw);
+    renderOverlayStatus(lastIndicatorsDto);
     showChart();
     setText(chartMeta, symbol + " / " + currency + " - " + parsed.length + " velas (snapshot)");
-    setHoverDetail(null);
+    setHoverDetail(null, -1);
   }
 
   function describeSource(payload) {
@@ -315,18 +644,21 @@
   }
 
   function renderResult(payload) {
+    var sourceDesc = describeSource(payload);
     renderStatus(payload.quality_status || "unknown");
     setText(kpiBars, payload.bars_used != null ? String(payload.bars_used) : "-");
-    setText(kpiSource, describeSource(payload));
+    setText(kpiSource, sourceDesc);
     var lastClosed = payload.last_day || (payload.last_closed_close_time_utc ? shortDate(payload.last_closed_close_time_utc) : "-");
     setText(kpiLastClosed, lastClosed);
-    setText(detailSource, describeSource(payload) + (payload.fetched_at_utc ? " | fetched: " + payload.fetched_at_utc : ""));
+    setText(detailSource, sourceDesc + (payload.fetched_at_utc ? " | fetched: " + payload.fetched_at_utc : ""));
     setText(detailLastClosed, payload.last_day ? (payload.last_day + (payload.last_closed_close_time_utc ? " (cierre: " + payload.last_closed_close_time_utc + ")" : "")) : "-");
     setText(detailSnapshot, payload.snapshot_id || "-");
     setText(detailHash, payload.content_hash || "-");
     setText(detailFirst, payload.first_day || "-");
     setText(detailLast, payload.last_day || "-");
     renderLimitations(payload.limitations || []);
+
+    renderIndicators(payload.indicators || null, sourceDesc);
 
     var bars = Array.isArray(payload.bars) ? payload.bars : [];
     if (payload.snapshot_id && bars.length > 0) {
@@ -336,6 +668,7 @@
         ? "No hay snapshot para graficar. Revisa los motivos del informe."
         : "No hay snapshot para graficar.";
       showChartEmpty("Sin grafico", reasonText);
+      renderOverlayStatus(lastIndicatorsDto);
       setText(kpiLastClosed, payload.last_day || "-");
       setText(detailLastClosed, payload.last_day || "-");
     }
@@ -358,6 +691,7 @@
     setText(detailLast, "-");
     renderLimitations([msg]);
     showChartEmpty("Sin grafico", "No se genero snapshot por un error.");
+    renderIndicators(null, "");
     showError(msg + (statusCode ? " (HTTP " + statusCode + ")" : ""));
   }
 
@@ -482,13 +816,37 @@
     hideError();
   }
 
+  function syncNavActive(activeNav) {
+    [navAnalisis, navIndicators].forEach(function (item) {
+      if (!item) return;
+      var isActive = item === activeNav;
+      item.classList.toggle("active", isActive);
+      if (isActive) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    });
+  }
+
   tabBinance.addEventListener("click", function () { setSource("binance"); });
   tabCsv.addEventListener("click", function () { setSource("csv"); });
   form.addEventListener("submit", function (event) { handleSubmit(event); });
   priceChart.addEventListener("mousemove", handleChartHover);
   volumeChart.addEventListener("mousemove", handleChartHover);
-  priceChart.addEventListener("mouseleave", function () { setHoverDetail(null); });
-  volumeChart.addEventListener("mouseleave", function () { setHoverDetail(null); });
+  priceChart.addEventListener("mouseleave", function () { setHoverDetail(null, -1); });
+  volumeChart.addEventListener("mouseleave", function () { setHoverDetail(null, -1); });
+  rsiChart.addEventListener("mousemove", handlePanelHover);
+  macdChart.addEventListener("mousemove", handlePanelHover);
+  rsiChart.addEventListener("mouseleave", function () { setHoverDetail(null, -1); });
+  macdChart.addEventListener("mouseleave", function () { setHoverDetail(null, -1); });
+
+  Object.keys(overlayToggles).forEach(function (key) {
+    var box = overlayToggles[key];
+    if (box) box.addEventListener("change", refreshOverlaysOnly);
+  });
+  if (navIndicators) navIndicators.addEventListener("click", function () { syncNavActive(navIndicators); });
+  if (navAnalisis) navAnalisis.addEventListener("click", function () { syncNavActive(navAnalisis); });
+  window.addEventListener("hashchange", function () {
+    syncNavActive(window.location.hash === "#indicadores" ? navIndicators : navAnalisis);
+  });
 
   renderStatus("Sin datos");
   setText(kpiBars, "-");
@@ -502,5 +860,6 @@
   setText(detailLast, "-");
   renderLimitations([]);
   showChartEmpty("Sin grafico", "Ejecuta un analisis para generar un snapshot.");
+  renderIndicators(null, "");
   setSource("binance");
 })();

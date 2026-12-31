@@ -21,6 +21,9 @@ from urllib.parse import urlsplit
 
 from ami_next.application.ports.clock import Clock
 from ami_next.application.ports.market_data_provider import ProviderError
+from ami_next.application.services.indicators_service import (
+    build_indicators_payload,
+)
 from ami_next.application.services.market_data_engine import (
     EngineConfig,
     EngineResult,
@@ -202,6 +205,13 @@ def _serialize_result(result: EngineResult, *, source: str, symbol: str, currenc
         "snapshot_id": None,
         "content_hash": None,
         "bars": [],
+        "indicators": build_indicators_payload(
+            snapshot,
+            source=source,
+            symbol=symbol,
+            currency=currency,
+            interval=snapshot.interval if snapshot is not None else _INTERVAL,
+        ),
     }
     if snapshot is not None and snapshot.bars:
         payload["first_day"] = snapshot.bars[0].open_time_utc.date().isoformat()

@@ -1,0 +1,358 @@
+"""Pruebas unitarias de indicadores auxiliares con valores calculados a mano.
+
+Cobertura: SMA20, EMA20/EMA50, RSI14 (Wilder), MACD(12,26,9) con histograma real,
+volatilidad 20d anualizada, semillas, umbrales minimos de cierres, propiedad de
+prefijo (anti-lookahead), precision Decimal y validaciones de entrada.
+"""
+
+from __future__ import annotations
+
+from dataclasses import FrozenInstanceError
+from decimal import Decimal
+from typing import Sequence
+
+import pytest
+
+from ami_next.domain.errors import ValidationError
+from ami_next.domain.indicators import (
+    compute_auxiliary_indicators,
+    ema,
+    ema_series,
+    macd_series,
+    rsi_series,
+    sample_std,
+    simple_returns,
+    sma,
+    sma_series,
+    volatility_20d,
+)
+
+D = Decimal
+
+
+def _seq(values: Sequence[int | str]) -> list[Decimal]:
+    return [D(str(v)) for v in values]
+
+
+# --- SMA ---------------------------------------------------------------------
+
+
+def test_sma20_calculo_a_mano_y_frontera_19_20() -> None:
+    closes = _seq(list(range(1, 21)))  # 1..20 -> media 10.5
+    assert sma(closes, 20) == D("10.5")
+
+    s19 = sma_series(closes[:19], 20)
+    assert len(s19) == 19
+    assert s19 == tuple([None] * 19)
+    assert sma(closes[:19], 20) is None
+
+    s20 = sma_series(closes, 20)
+    assert s20[:19] == tuple([None] * 19)
+    assert s20[19] == D("10.5")
+
+    # Ultimos 19 valores iguales a 2 y el vigesimo igual a 42: (19*2 + 42)/20 = 4.
+    custom = [D("2")] * 19 + [D("42")]
+    assert sma(custom, 20) == D("4")
+
+
+def test_sma_solo_usa_ultima_ventana() -> None:
+    closes = [D("999")] * 5 + _seq([10, 20, 30])
+    assert sma(closes, 3) == D("20")
+
+
+# --- EMA ---------------------------------------------------------------------
+
+
+def test_ema_span3_recurrencia_manual_con_semilla_primer_cierre() -> None:
+    # span=3 -> alpha = 2/4 = 0.5 (exacto en decimal).
+    # EMA0 = 10
+    # EMA1 = 0.5*13 + 0.5*10 = 11.5
+    # EMA2 = 0.5*16 + 0.5*11.5 = 13.75
+    # EMA3 = 0.5*19 + 0.5*13.75 = 16.375
+    closes = _seq([10, 13, 16, 19])
+    series = ema_series(closes, 3)
+
+    assert len(series) == 4
+    assert series[0] is None
+    assert series[1] is None
+    # Aunque el primer punto grafico se publica en i = span-1 = 2, incorpora la
+    # recurrencia completa desde C_0 (por eso vale 13.75 y no 14.5).
+    assert series[2] == D("13.75")
+    assert series[3] == D("16.375")
+    assert ema(closes, 3) == D("16.375")
+    assert ema(closes[:2], 3) is None
+    assert ema_series(closes[:2], 3) == (None, None)
+
+
+def test_ema20_y_ema50_semilla_c0_y_umbral_escalar() -> None:
+    # 20 cierres: diecinueve en 100 y el ultimo en 120.
+    # EMA se mantiene en 100 hasta i=18. En i=19:
+    # EMA_19 = alpha*120 + (1-alpha)*100 con alpha = 2/21.
+    closes = [D("100")] * 19 + [D("120")]
+    alpha = D(2) / D(21)
+    expected_ema20 = alpha * D("120") + (D(1) - alpha) * D("100")
+
+    e20_series = ema_series(closes, 20)
+    assert len(e20_series) == 20
+    assert e20_series[:19] == tuple([None] * 19)
+    assert e20_series[19] is not None
+    assert abs(e20_series[19] - expected_ema20) < D("1e-25")
+    assert ema(closes[:19], 20) is None
+
+    # EMA50 exige 50 cierres para el escalar y su serie empieza en indice 49.
+    c49 = _seq([D("100") + D(i) for i in range(49)])
+    assert ema(c49, 50) is None
+    assert all(v is None for v in ema_series(c49, 50))
+    c50 = c49 + [D("200")]
+    e50 = ema_series(c50, 50)
+    assert e50[48] is None
+    assert e50[49] is not None
+    assert ema(c50, 50) == e50[49]
+
+
+# --- RSI (Wilder) ------------------------------------------------------------
+
+
+def test_rsi_wilder_cadena_exacta_calculada_a_mano() -> None:
+    # period = 2, closes = [10, 16, 14, 12, 11]
+    # deltas: +6, -2, -2, -1
+    # i=2: avg_gain = (6+0)/2 = 3, avg_loss = (0+2)/2 = 1 -> RS = 3 -> RSI = 100 - 25 = 75
+    # i=3 (delta -2): avg_gain = (3*1+0)/2 = 1.5, avg_loss = (1*1+2)/2 = 1.5
+    #     -> RS = 1 -> RSI = 50
+    # i=4 (delta -1): avg_gain = (1.5*1+0)/2 = 0.75, avg_loss = (1.5*1+1)/2 = 1.25
+    #     -> RS = 0.6 -> RSI = 100 - 100/1.6 = 100 - 62.5 = 37.5
+    closes = _seq([10, 16, 14, 12, 11])
+    out = rsi_series(closes, 2)
+    assert out == (None, None, D("75"), D("50"), D("37.5"))
+
+
+def test_rsi14_frontera_14_15_semillas_y_casos_extremos() -> None:
+    # Solo subidas: 1..15 -> 14 deltas positivos -> RSI = 100.
+    c15_up = _seq(list(range(1, 16)))
+    r15_up = rsi_series(c15_up, 14)
+    assert len(r15_up) == 15
+    assert r15_up[:14] == tuple([None] * 14)
+    assert r15_up[14] == D("100")
+    assert rsi_series(c15_up[:14], 14) == tuple([None] * 14)
+
+    # Solo bajadas: 30..16 -> RSI = 0.
+    c15_down = _seq(range(30, 15, -1))
+    assert rsi_series(c15_down, 14)[-1] == D("0")
+
+    # Serie plana (sin ganancias ni perdidas): RSI = 50.
+    flat = [D("123.45")] * 16
+    assert rsi_series(flat, 14)[14:] == (D("50"), D("50"))
+    assert rsi_series(flat, 14)[13] is None
+
+
+def test_rsi14_recurrencia_posterior_coincide_con_wilder_no_sma() -> None:
+    # Construye cierres explicitos para conocer cada delta exactamente.
+    closes = [D("100")] + [D("100") + D(i) for i in range(1, 20)] + [D("118")]
+    # deltas en indices 1..19 = +1 -> avg_gain = 1, avg_loss = 0 hasta i = 19 (RSI = 100).
+    # En i = 20 hay un delta -1 (close 119 -> 118, gain = 0, loss = 1):
+    # avg_gain = (1*13 + 0)/14 = 13/14, avg_loss = (0*13 + 1)/14 = 1/14 -> RS = 13.
+    # RSI = 100 - 100/(1 + 13) = 100 - 100/14 = 650/7 = 92.857142857...
+    r = rsi_series(closes, 14)
+    assert r[14] == D("100")
+    assert r[19] == D("100")
+    assert abs(r[20] - D(650) / D(7)) < D("1e-25")
+
+
+# --- MACD --------------------------------------------------------------------
+
+
+def test_macd_parametros_pequenos_calculados_a_mano_exactos() -> None:
+    # fast=3 (alpha=0.5), slow=7 (alpha=0.25), signal=3 (alpha=0.5).
+    # Minimo exigido = slow + signal - 1 = 7 + 3 - 1 = 9 cierres.
+    # start = slow - 1 = 6 (indice del septimo cierre).
+    closes = _seq([10, 11, 12, 13, 14, 15, 16, 17, 18])
+
+    # n = 8 < 9: las tres series completas son None.
+    short = macd_series(closes[:8], fast=3, slow=7, signal=3)
+    for s in short:
+        assert s == tuple([None] * 8)
+
+    line, sig, hist = macd_series(closes, fast=3, slow=7, signal=3)
+    assert len(line) == len(sig) == len(hist) == 9
+    assert line[:6] == (None,) * 6
+    assert sig[:6] == (None,) * 6
+    assert hist[:6] == (None,) * 6
+
+    # EMA3 manual: [10, 10.5, 11.25, 12.125, 13.0625, 14.03125, 15.015625, 16.0078125, 17.00390625]
+    # EMA7 manual: [10, 10.25, 10.6875, 11.265625, 11.94921875, 12.7119140625,
+    #               13.533935546875, 14.40045166015625, 15.3003387451171875]
+    assert line[6] == D("15.015625") - D("13.533935546875")
+    assert line[6] == D("1.481689453125")
+    # Semilla de senal en el primer valor de linea (NO media simple):
+    assert sig[6] == line[6]
+    assert hist[6] == D("0")
+
+    # line[7] = 16.0078125 - 14.40045166015625 = 1.60736083984375
+    # sig[7]  = 0.5*line[7] + 0.5*sig[6] = 1.544525146484375
+    # hist[7] = line[7] - sig[7] = 0.062835693359375
+    assert line[7] == D("1.60736083984375")
+    assert sig[7] == D("1.544525146484375")
+    assert hist[7] == D("0.062835693359375")
+
+    # line[8] = 17.00390625 - 15.3003387451171875 = 1.7035675048828125
+    # sig[8]  = 0.5*line[8] + 0.5*sig[7] = 1.62404632568359375
+    # hist[8] = 0.07952117919921875
+    assert line[8] == D("1.7035675048828125")
+    assert sig[8] == D("1.62404632568359375")
+    assert hist[8] == D("0.07952117919921875")
+
+
+def test_macd_12_26_9_frontera_33_34_e_histograma_real() -> None:
+    closes = _seq([D("100") + D((i * 7) % 19) * D("0.5") for i in range(40)])
+    l33, s33, h33 = macd_series(closes[:33])
+    assert l33 == (None,) * 33
+    assert s33 == (None,) * 33
+    assert h33 == (None,) * 33
+
+    l34, s34, h34 = macd_series(closes[:34])
+    assert l34[:25] == (None,) * 25
+    assert s34[:25] == (None,) * 25
+    assert h34[:25] == (None,) * 25
+    assert s34[25] == l34[25]
+    assert h34[25] == D("0")
+    for i in range(25, 34):
+        assert l34[i] is not None and s34[i] is not None and h34[i] is not None
+        assert h34[i] == l34[i] - s34[i]
+
+
+# --- Volatilidad 20d anualizada ----------------------------------------------
+
+
+def test_volatilidad_window3_caso_exacto_y_annualizacion() -> None:
+    # Retornos simples exactos: 110/100 - 1 = 0.1; 132/110 - 1 = 0.2; 171.6/132 - 1 = 0.3.
+    # Media = 0.2. Desviaciones: -0.1, 0, +0.1 -> suma cuadrados = 0.02.
+    # Varianza muestral (ddof=1): 0.02 / 2 = 0.01 -> std = 0.1 (exacto).
+    # Con periods_per_year = 100 -> sqrt(100) = 10 -> vol = 0.1 * 10 = 1.
+    # Con periods_per_year = 400 -> sqrt(400) = 20 -> vol = 0.1 * 20 = 2.
+    closes = _seq(["100", "110", "132", "171.6"])
+    assert simple_returns(closes) == (D("0.1"), D("0.2"), D("0.3"))
+    assert volatility_20d(closes, window=3, periods_per_year=100) == D("1")
+    assert volatility_20d(closes, window=3, periods_per_year=400) == D("2")
+
+
+def test_volatilidad_20d_frontera_20_21_y_ratio_365_252() -> None:
+    # 21 cierres alternando 100 y 200 -> 20 retornos alternando +1 y -0.5.
+    closes = [D("100") if i % 2 == 0 else D("200") for i in range(21)]
+    assert volatility_20d(closes[:20], 20, 365) is None
+
+    v365 = volatility_20d(closes, 20, 365)
+    v252 = volatility_20d(closes, 20, 252)
+    assert v365 is not None and v252 is not None
+    # Media de los 20 retornos = (10*1 + 10*(-0.5))/20 = 0.25.
+    # Suma de (r - media)^2 = 20 * (0.75)^2 = 11.25; varianza = 11.25/19.
+    std_expected = (D("11.25") / D("19")).sqrt()
+    assert abs(v365 - std_expected * D(365).sqrt()) < D("1e-25")
+    assert abs(v252 - std_expected * D(252).sqrt()) < D("1e-25")
+    assert abs((v365 / v252) - (D(365) / D(252)).sqrt()) < D("1e-25")
+
+    # Serie constante -> retornos nulos -> volatilidad 0.
+    flat = [D("500")] * 25
+    assert volatility_20d(flat, 20, 365) == D("0")
+
+    # sample_std devuelve None con menos de 2 datos.
+    assert sample_std([D("1")]) is None
+    assert sample_std([]) is None
+
+
+# --- Agregado, inmutabilidad, anti-lookahead y validaciones ------------------
+
+
+def test_compute_auxiliary_indicators_estructura_y_unidades() -> None:
+    closes = _seq([D("100") + D(i) * D("0.5") for i in range(60)])
+    res = compute_auxiliary_indicators(closes, periods_per_year=365, currency="USDT")
+    assert res.n_bars == 60
+    assert res.periods_per_year == 365
+    assert res.ema20.required_bars == 20 and res.ema20.value is not None
+    assert res.ema50.required_bars == 50 and res.ema50.value is not None
+    assert res.sma20.required_bars == 20 and res.sma20.value is not None
+    assert res.rsi14.required_bars == 15 and res.rsi14.value is not None
+    assert res.macd.required_bars == 34 and res.macd.value is not None
+    assert res.volatility_20d.required_bars == 21 and res.volatility_20d.value is not None
+    assert res.ema20.unit == "USDT"
+    assert res.volatility_20d.unit == "%"
+
+    with pytest.raises(FrozenInstanceError):
+        res.n_bars = 1  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        res.ema20.value = D("1")  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("n", [5, 15, 20, 21, 34, 50, 80])
+def test_prefijo_y_no_lookahead_en_series(n: int) -> None:
+    full_closes = _seq([D("200") + D(((i * 17) % 31) - 15) * D("0.7") for i in range(120)])
+    full = compute_auxiliary_indicators(full_closes, periods_per_year=365)
+    prefix_closes = full_closes[:n]
+    part = compute_auxiliary_indicators(prefix_closes, periods_per_year=365)
+
+    series_pairs = [
+        (part.ema20_series, full.ema20_series),
+        (part.ema50_series, full.ema50_series),
+        (part.sma20_series, full.sma20_series),
+        (part.rsi14_series, full.rsi14_series),
+        (part.macd_line_series, full.macd_line_series),
+        (part.macd_signal_series, full.macd_signal_series),
+        (part.macd_histogram_series, full.macd_histogram_series),
+    ]
+    for part_s, full_s in series_pairs:
+        assert len(part_s) == n
+        assert part_s == full_s[:n]
+
+    # El valor escalar de un prefijo es exactamente el punto n-1 de la serie
+    # completa cuando el prefijo alcanza el minimo del indicador.
+    for part_card, full_series in (
+        (part.ema20, full.ema20_series),
+        (part.ema50, full.ema50_series),
+        (part.sma20, full.sma20_series),
+        (part.rsi14, full.rsi14_series),
+        (part.macd, full.macd_line_series),
+    ):
+        if n >= part_card.required_bars:
+            assert part_card.value is not None
+            assert part_card.value == full_series[n - 1]
+        else:
+            assert part_card.value is None
+
+    assert (part.volatility_20d.value is not None) == (n >= 21)
+    if n == 120:
+        assert part.volatility_20d.value == full.volatility_20d.value
+
+
+def test_valores_no_finitos_no_se_fabrican() -> None:
+    # Con cierres extremos validos (positivos), nunca aparece NaN/Infinity en la salida.
+    closes = [D("1e-12")] * 30 + [D("1e12")] + [D("1e-12")] * 30
+    res = compute_auxiliary_indicators(closes, periods_per_year=365)
+    for card in (res.ema20, res.ema50, res.sma20, res.rsi14, res.macd, res.volatility_20d):
+        if card.value is not None:
+            assert card.value.is_finite()
+
+
+@pytest.mark.parametrize("bad_value", [100.0, 100, "100", D("NaN"), D("Infinity"), D("-Infinity")])
+def test_rechaza_cierres_que_no_sean_decimal_finito(bad_value: object) -> None:
+    closes: list[object] = [D("10")] * 25 + [bad_value]
+    with pytest.raises(ValidationError):
+        sma_series(closes, 20)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        compute_auxiliary_indicators(closes)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: sma([], 0),
+        lambda: ema_series([], -1),
+        lambda: rsi_series([], 0),
+        lambda: macd_series([], 0, 26, 9),
+        lambda: volatility_20d([], 1, 365),
+        lambda: volatility_20d([], 20, 0),
+        lambda: volatility_20d([], 20, True),
+        lambda: sma("not-a-sequence-of-decimals", 20),  # str contiene chars, falla en elemento
+    ],
+)
+def test_parametros_invalidos_lanzan_validation_error(call: object) -> None:
+    with pytest.raises(ValidationError):
+        call()  # type: ignore[operator]
