@@ -125,7 +125,7 @@ Notas:
 Crear entorno virtual (una vez):
 
 ```powershell
-cd C:\workspace\AQM-ERP\ai-market-intelligence\ami-next
+cd C:\workspace\ami-next
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```

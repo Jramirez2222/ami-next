@@ -8,7 +8,7 @@ como detectores ni como señales de compra/venta.
 
 Este documento es independiente y **no modifica `docs/plan/*`**. Las desviaciones
 respecto al roadmap y a las decisiones de gobernanza se declaran explícitamente en
-la sección 8.
+la sección 7.
 
 ---
 
@@ -169,7 +169,7 @@ Replica la convención de `analyzer._periods_per_year` en el ámbito diario:
   primeros 19 puntos aún sin ventana completa. Para cada `i >= span - 1`, el valor
   coincide con `ema_series(closes, span)[i]`.
 - **MACD por debajo de 34 cierres**: aunque `line_25` matemáticamente existiría con
-  26 cierres, la convención (y doc `10` §2) descarta el MACD completo cuando
+  26 cierres, la convención (doc `10` §2) descarta el MACD completo cuando
   `n < 34` para no presentar una señal EMA9 sin ventana mínima; por eso se anulan
   también las posiciones `25..n-1` cuando `n < 34`.
 - **Precisión**: cálculo en `Decimal` base 10 con `prec = 28` dígitos significativos
@@ -257,7 +257,7 @@ sí generan snapshot): cada indicador se evalúa individualmente frente a su
 ---
 
 
-## 7. Pruebas añadidas y ejecución
+## 6. Pruebas añadidas y ejecución
 
 Se añadieron 4 archivos de prueba nuevos (sin modificar ningún archivo de prueba
 existente):
@@ -281,7 +281,8 @@ existente):
    - Inmutabilidad de dataclasses (`FrozenInstanceError`), rechazo de `float`,
      `int`, `str`, `NaN`, `Infinity`, parámetros inválidos y finitud de salidas
      extremas (`1e-12` frente a `1e12`).
-   independiente con fórmulas en `float` descrita en §6.
+2. `tests/unit/domain/test_indicators_reference.py`: contraste con una
+   implementación independiente con fórmulas en `float`.
 3. `tests/unit/application/test_indicators_service.py`:
    - Snapshots reales construidos con `SnapshotFactory`.
    - Estructura y serialización JSON estricta (`allow_nan=False`) del DTO.
@@ -315,7 +316,7 @@ externo para no escribir en `.pytest_cache` del repositorio):
 
 ---
 
-## 8. Desviaciones de gobernanza, roadmap y alcance (declaración explícita)
+## 7. Desviaciones de gobernanza, roadmap y alcance (declaración explícita)
 
 Estas desviaciones se asumen únicamente porque el propietario autorizó de forma
 expresa esta tarea concreta en `ami-next`. No se modifica `docs/plan/*` ni se
@@ -369,7 +370,7 @@ declaran cerradas decisiones o puertas que sigan abiertas:
 
 ---
 
-## 9. Fuera de alcance y aspectos no verificados
+## 8. Fuera de alcance y aspectos no verificados
 
 - **No implementado**: ATR, baselines de volumen, bandas de Bollinger, VaR/ES,
   Sharpe, drawdown, `trend_position`, `MA7/25/99`/`EMA200`, `IndicatorsEngine`,
