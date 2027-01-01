@@ -257,3 +257,86 @@ def test_js_es_consumidor_puro_del_dto_sin_formulas_de_indicadores() -> None:
     assert "build_indicators" not in js
     # Solo consulta los overlays habilitados y disponibles del DTO.
     assert "dto.available" in js and "dto.series" in js
+
+
+def test_http_report_binance_fake_incluye_swing_points(monkeypatch) -> None:
+    # Respuesta HTTP (proveedor falso binance) incluye swing_points no vacios.
+    from ami_next.application.ports.market_data_provider import ProviderBar, ProviderBatch
+
+    class _FakeBinance:
+        def __init__(self, **kw: Any) -> None:
+            pass
+
+        @property
+        def provider_id(self) -> str:
+            return "binance_spot"
+
+        def fetch_candles(self, request: Any) -> ProviderBatch:
+            start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+            bars: list[ProviderBar] = []
+            for i in range(request.limit):
+                day = start + timedelta(days=i)
+                high = 100.0 if i == 20 else 60.0
+                low = 1.0 if i == 60 else 10.0
+                bars.append(
+                    ProviderBar(
+                        open_time_utc=day,
+                        close_time_utc=day + timedelta(days=1),
+                        open=__import__("decimal").Decimal("15"),
+                        high=__import__("decimal").Decimal(str(high)),
+                        low=__import__("decimal").Decimal(str(low)),
+                        close=__import__("decimal").Decimal("50"),
+                        volume=__import__("decimal").Decimal("100"),
+                    )
+                )
+            return ProviderBatch(
+                provider_id="binance_spot",
+                license="binance-terms",
+                source_type="observed",
+                is_simulated=False,
+                symbol=request.symbol,
+                interval="1d",
+                bars=tuple(bars),
+                fetched_at_utc=datetime(2024, 6, 1, tzinfo=timezone.utc),
+            )
+
+    monkeypatch.setattr(web_mod, "BinanceMarketDataProvider", _FakeBinance)
+    server = create_server(host="127.0.0.1", port=0, clock=_FixedClock(datetime(2024, 6, 1, tzinfo=timezone.utc)))
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        body = {
+            "source": "binance",
+            "symbol": "BTCUSDT",
+            "currency": "USD",
+            "bars": 120,
+            "min_bars": 100,
+            "stale_after_days": 3650,
+        }
+        conn = HTTPConnection("127.0.0.1", port, timeout=10)
+        raw = json.dumps(body).encode("utf-8")
+        conn.request(
+            "POST",
+            "/api/report",
+            body=raw,
+            headers={"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"},
+        )
+        resp = conn.getresponse()
+        payload = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert resp.status == 200
+    assert payload["ok"] is True
+    ind = payload["indicators"]
+    assert ind["available"] is True
+    assert ind["n_bars"] == 120
+    assert len(ind["swing_points"]) >= 2
+    p0 = ind["swing_points"][0]
+    assert p0["type"] == "HIGH"
+    assert p0["price"] == "100.0"
+    assert "date" in p0 and "confirmed_date" in p0
