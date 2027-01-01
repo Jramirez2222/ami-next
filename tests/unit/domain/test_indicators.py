@@ -910,6 +910,7 @@ def test_equal_high_anti_lookahead_futuras_velas() -> None:
         (5, D("100"), "HIGH", "10"),
         (15, D("100.05"), "HIGH", "20"),
     )
+    assert _equal_highs_lows(swings, [D("50")] * 20) == ()
     closes_short = [D("50")] * 21
     r1 = _equal_highs_lows(swings, closes_short)
     assert len(r1) == 1

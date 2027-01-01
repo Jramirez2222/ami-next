@@ -338,7 +338,7 @@ def _equal_highs_lows(
 ) -> tuple[dict[str, object], ...]:
     """Detecta Equal Highs/Lows (DET-06/DET-07) sobre swings confirmados de DET-02.
 
-    Reglas (autorizadas por propietario, 2026-05):
+    Reglas (autorizadas por propietario, 2027-01-01 (D-027)):
     - Entrada: swings confirmados de DET-02, solo velas cerradas.
     - Nivel: la referencia es el primer swing (no se recalcula). Otro swing
       se une si abs(p - ref) <= ref * tol, con tol = 0.001 configurable.
