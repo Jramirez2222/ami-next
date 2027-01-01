@@ -33,6 +33,7 @@ Estado: BORRADOR · 2026-11-27 · v0.1
 | D-023 | Almacenamiento SQLite (línea base). | AGENTS.md §6 | [APROBADO] |
 | D-024 | Código de AMI NEXT en `ami-next/` aislado de `backend/`. | Este expediente | [PROPUESTA] |
 | D-025 | Monolito modular con API + trabajador + SPA. | Este expediente | [PROPUESTA] |
+| D-026 | Implementación de Swing High/Low (DET-02) en el dominio, DTO y UI. | F3 | [APROBADO] | -- DP-06 limitado a DET-02; D-008 sin cambios |
 
 ## 2. Decisiones pendientes (DP-nn)
 
@@ -43,7 +44,7 @@ Estado: BORRADOR · 2026-11-27 · v0.1
 | DP-03 | Designación de la persona responsable del dominio. | Cierre de detectores | [PENDIENTE] |
 | DP-04 | Ámbito de activos de AMI NEXT. | F1, F2 | [PENDIENTE] |
 | DP-05 | Fuente de datos gratuita y con licencia para intradía. | F2 | [PENDIENTE] |
-| DP-06 | Reglas exactas de los 16 detectores. | F3, F4 | [PENDIENTE] |
+| DP-06 | Reglas exactas de los 16 detectores. **Solo DET-02 (Swing High/Low) resuelto; los 15 restantes siguen pendientes.** | F3 | [APROBADO] |
 | DP-07 | Stack tecnológico concreto. | F1 | [PENDIENTE] |
 
 ## 3. ADRs adicionales (derivados)

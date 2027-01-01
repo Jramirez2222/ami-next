@@ -571,6 +571,12 @@
   function renderIndicators(indDto, sourceDescription) {
     lastIndicatorsDto = indDto && typeof indDto === "object" ? indDto : null;
     lastSourceDescription = sourceDescription || "";
+    var swingPoints = lastIndicatorsDto && Array.isArray(lastIndicatorsDto.swing_points)
+      ? lastIndicatorsDto.swing_points
+      : [];
+    if (typeof window.updateSwingPoints === "function") {
+      window.updateSwingPoints(swingPoints);
+    }
     renderIndicatorCards(lastIndicatorsDto);
 
     if (indicatorsMeta) {

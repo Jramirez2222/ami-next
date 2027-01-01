@@ -15,6 +15,7 @@ from ami_next.domain.indicators.technical import (
     sma,
     sma_series,
     volatility_20d,
+    _swing_high_low,
 )
 
 __all__ = [
@@ -30,4 +31,5 @@ __all__ = [
     "sma",
     "sma_series",
     "volatility_20d",
+    "_swing_high_low",
 ]

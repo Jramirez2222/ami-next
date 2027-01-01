@@ -15,6 +15,7 @@ import pytest
 
 from ami_next.domain.errors import ValidationError
 from ami_next.domain.indicators import (
+    _swing_high_low,
     compute_auxiliary_indicators,
     ema,
     ema_series,
@@ -356,3 +357,385 @@ def test_rechaza_cierres_que_no_sean_decimal_finito(bad_value: object) -> None:
 def test_parametros_invalidos_lanzan_validation_error(call: object) -> None:
     with pytest.raises(ValidationError):
         call()  # type: ignore[operator]
+
+
+# --- DET-02: Swing High / Swing Low ---
+
+
+def test_swing_high_basico_y_5_anteriores_5_posteriores() -> None:
+    """Swing high: high[5] estrictamente mayor que sus 5 anteriores y 5 posteriores.
+
+    Calculo manual: highs = [10, 11, 12, 13, 14, 100, 15, 16, 17, 18, 19].
+    En i=5: 100 > 10,11,12,13,14 y 100 > 15,16,17,18,19. Confirmacion en i+5=10.
+    """
+    closes = [D("10")] * 11
+    highs = [
+        D("10"), D("11"), D("12"), D("13"), D("14"), D("100"),
+        D("15"), D("16"), D("17"), D("18"), D("19"),
+    ]
+    lows = [D("5")] * 11  # todos iguales: no hay swing low por empate
+    result = _swing_high_low(closes, highs, lows)
+    assert result == ((5, D("100"), "HIGH", "10"),)
+    idx, precio, tipo, confirmacion_idx = result[0]
+    assert idx == 5
+    assert tipo == "HIGH"
+    assert precio == D("100")
+    assert confirmacion_idx == "10"
+
+
+def test_swing_low_basico() -> None:
+    """Swing low: low[5] estrictamente menor que sus 5 anteriores y 5 posteriores.
+
+    Calculo manual: lows = [10, 11, 12, 13, 14, 1, 15, 16, 17, 18, 19].
+    En i=5: 1 < 10,11,12,13,14 y 1 < 15,16,17,18,19. Confirmacion en i+5=10.
+    """
+    closes = [D("10")] * 11
+    highs = [D("100")] * 11  # todos iguales: no hay swing high por empate
+    lows = [
+        D("10"), D("11"), D("12"), D("13"), D("14"), D("1"),
+        D("15"), D("16"), D("17"), D("18"), D("19"),
+    ]
+    result = _swing_high_low(closes, highs, lows)
+    assert result == ((5, D("1"), "LOW", "10"),)
+    idx, precio, tipo, confirmacion_idx = result[0]
+    assert idx == 5
+    assert tipo == "LOW"
+    assert precio == D("1")
+    assert confirmacion_idx == "10"
+
+
+def test_swing_empates_no_cuentan_alto() -> None:
+    """Un empate en el maximo impide el swing high; el swing low conocido si cuenta.
+
+    Calculo manual con 12 velas (i=5 e i=6 son los unicos indices con 5 a cada lado):
+    highs[5]=highs[6]=100 (empate, ninguno es estricto); lows[6]=1 y el resto lows=10
+    (i=6 es minimo estricto: 1 < 10 en sus 10 vecinas). Resultado: LOW en i=6, precio 1,
+    confirmacion en i+5=11. No debe existir ningun HIGH.
+    """
+    closes = [D("10")] * 12
+    highs = [D("50")] * 12
+    highs[5] = D("100")
+    highs[6] = D("100")
+    lows = [D("10")] * 12
+    lows[6] = D("1")
+    result = _swing_high_low(closes, highs, lows)
+    assert result == ((6, D("1"), "LOW", "11"),)
+    idx, precio, tipo, confirmacion_idx = result[0]
+    assert idx == 6
+    assert tipo == "LOW"
+    assert precio == D("1")
+    assert confirmacion_idx == "11"
+    assert all(p[2] != "HIGH" for p in result)
+
+
+def test_swing_empates_no_cuentan_bajo() -> None:
+    """Un empate en el minimo impide el swing low; el swing high conocido si cuenta.
+
+    Calculo manual con 12 velas: lows[5]=lows[6]=10 (empate, ninguno es estricto);
+    highs[6]=200 y el resto highs=50 (i=6 es maximo estricto: 200 > 50 en sus 10
+    vecinas). Resultado: HIGH en i=6, precio 200, confirmacion en i+5=11. No debe
+    existir ningun LOW.
+    """
+    closes = [D("10")] * 12
+    highs = [D("50")] * 12
+    highs[6] = D("200")
+    lows = [D("50")] * 12
+    lows[5] = D("10")
+    lows[6] = D("10")
+    result = _swing_high_low(closes, highs, lows)
+    assert result == ((6, D("200"), "HIGH", "11"),)
+    idx, precio, tipo, confirmacion_idx = result[0]
+    assert idx == 6
+    assert tipo == "HIGH"
+    assert precio == D("200")
+    assert confirmacion_idx == "11"
+    assert all(p[2] != "LOW" for p in result)
+
+
+def test_menos_de_11_velas_no_disponible() -> None:
+    """Con menos de 11 velas no hay puntos: no existe i con 5 anteriores y 5 posteriores.
+
+    Con 10 velas (indices 0..9), i=5 tendria high=100 y seria el candidato esperado
+    (indice 5, tipo HIGH, precio 100, confirmacion 10), pero faltan las 5 velas
+    posteriores; el resultado debe ser vacio. Con 9 velas tampoco hay candidatos.
+    """
+    closes = [D("10")] * 10
+    highs = [D("10")] * 10
+    highs[5] = D("100")
+    lows = [D("5")] * 10
+    result10 = _swing_high_low(closes, highs, lows)
+    assert result10 == ()
+    assert (5, D("100"), "HIGH", "10") not in result10
+    result9 = _swing_high_low(closes[:9], highs[:9], lows[:9])
+    assert result9 == ()
+    assert (5, D("100"), "HIGH", "10") not in result9
+
+
+def test_swing_high_con_11_velas_exactas() -> None:
+    """Con exactamente 11 velas solo i=5 tiene 5 vecinas a cada lado.
+
+    Calculo manual: highs = [10]*5 + [123.45] + [10]*5; lows todos 5.
+    En i=5: 123.45 > 10 en las 10 vecinas. Resultado: indice 5, HIGH, precio 123.45,
+    confirmacion en i+5=10.
+    """
+    closes = [D("10")] * 11
+    highs = [D("10")] * 11
+    highs[5] = D("123.45")
+    lows = [D("5")] * 11
+    result = _swing_high_low(closes, highs, lows)
+    assert result == ((5, D("123.45"), "HIGH", "10"),)
+    idx, precio, tipo, confirmacion_idx = result[0]
+    assert idx == 5
+    assert tipo == "HIGH"
+    assert precio == D("123.45")
+    assert confirmacion_idx == "10"
+
+
+def test_swing_low_con_11_velas_exactas() -> None:
+    """Con exactamente 11 velas solo i=5 tiene 5 vecinas a cada lado.
+
+    Calculo manual: highs todos 100 (empate); lows[5]=0.5 y el resto 10.
+    En i=5: 0.5 < 10 en las 10 vecinas. Resultado: indice 5, LOW, precio 0.5,
+    confirmacion en i+5=10.
+    """
+    closes = [D("10")] * 11
+    highs = [D("100")] * 11
+    lows = [D("10")] * 11
+    lows[5] = D("0.5")
+    result = _swing_high_low(closes, highs, lows)
+    assert result == ((5, D("0.5"), "LOW", "10"),)
+    idx, precio, tipo, confirmacion_idx = result[0]
+    assert idx == 5
+    assert tipo == "LOW"
+    assert precio == D("0.5")
+    assert confirmacion_idx == "10"
+
+
+def test_swing_points_estructura_dto() -> None:
+    """El DTO incluye swing_points con fecha, tipo, precio y fecha de confirmacion.
+
+    Datos manuales (11 velas desde 2024-01-01 en intervalo 1d): lows todos 10;
+    highs de las vecinas 20 y high[5]=50. El unico punto es i=5 (2024-01-06),
+    HIGH, precio 50 ("50" como string), confirmado en i+5=10 (2024-01-11).
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from ami_next.application.services.indicators_service import build_indicators_payload
+    from ami_next.domain import canonical
+    from ami_next.domain.models.snapshot import (
+        Candle,
+        MarketSnapshot,
+        Provenance,
+        QualityReport,
+        compose_payload,
+    )
+
+    base_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    bars = []
+    for i in range(11):
+        bar_time = base_time + timedelta(days=i)
+        high = D("50") if i == 5 else D("20")
+        bars.append(
+            Candle(
+                open_time_utc=bar_time,
+                close_time_utc=bar_time + timedelta(days=1),
+                available_at_utc=bar_time + timedelta(days=1),
+                open=D("15"),
+                high=high,
+                low=D("10"),
+                close=D("15"),
+                volume=D("100"),
+                currency="USD",
+                provider="test",
+                is_simulated=True,
+            )
+        )
+
+    provenance = Provenance(
+        source_type="simulated",
+        provider="test",
+        license="MIT",
+        fetched_at_utc=base_time,
+        is_simulated=True,
+    )
+    quality = QualityReport(
+        quality_status="ok",
+        staleness_minutes=0,
+        bars_used=11,
+        provenance=provenance,
+        is_simulated=True,
+    )
+    payload = compose_payload(
+        symbol="TEST",
+        interval="1d",
+        bars=tuple(bars),
+        provider="test",
+        provenance=provenance,
+        quality=quality,
+        market_ts_utc=bars[-1].close_time_utc,
+        ingested_at_utc=base_time + timedelta(days=13),
+        as_of_utc=base_time + timedelta(days=12),
+        is_simulated=True,
+        contract_version="1.0.0",
+        metadata={},
+    )
+    snapshot = MarketSnapshot(
+        snapshot_id=canonical.short_id(payload),
+        symbol="TEST",
+        interval="1d",
+        bars=tuple(bars),
+        provider="test",
+        provenance=provenance,
+        quality=quality,
+        market_ts_utc=bars[-1].close_time_utc,
+        ingested_at_utc=base_time + timedelta(days=13),
+        as_of_utc=base_time + timedelta(days=12),
+        is_simulated=True,
+        content_hash=canonical.content_hash(payload),
+        contract_version="1.0.0",
+    )
+
+    result = build_indicators_payload(
+        snapshot,
+        source="test",
+        symbol="TEST",
+        currency="USD",
+        interval="1d",
+    )
+    assert "swing_points" in result
+    points = result["swing_points"]
+    assert points == (
+        {
+            "date": "2024-01-06",
+            "type": "HIGH",
+            "price": "50",
+            "confirmed_date": "2024-01-11",
+        },
+    )
+    punto = points[0]
+    assert punto["date"] == "2024-01-06"
+    assert punto["type"] == "HIGH"
+    assert punto["price"] == "50"
+    assert punto["confirmed_date"] == "2024-01-11"
+
+
+def test_swing_points_json_serializable() -> None:
+    """El DTO completo con un punto swing real es serializable con json.dumps."""
+    from datetime import datetime, timedelta, timezone
+    from decimal import Decimal
+    import json
+
+    from ami_next.application.services.indicators_service import build_indicators_payload
+    from ami_next.domain import canonical
+    from ami_next.domain.models.snapshot import (
+        Candle,
+        MarketSnapshot,
+        Provenance,
+        QualityReport,
+        compose_payload,
+    )
+
+    base_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    bars = []
+    for i in range(11):
+        bar_time = base_time + timedelta(days=i)
+        high = Decimal("50") if i == 5 else Decimal("20")
+        bars.append(
+            Candle(
+                open_time_utc=bar_time,
+                close_time_utc=bar_time + timedelta(days=1),
+                available_at_utc=bar_time + timedelta(days=1),
+                open=Decimal("15"),
+                high=high,
+                low=Decimal("10"),
+                close=Decimal("15"),
+                volume=Decimal("100"),
+                currency="USD",
+                provider="test",
+                is_simulated=True,
+            )
+        )
+
+    provenance = Provenance(
+        source_type="simulated",
+        provider="test",
+        license="MIT",
+        fetched_at_utc=base_time,
+        is_simulated=True,
+    )
+    quality = QualityReport(
+        quality_status="ok",
+        staleness_minutes=0,
+        bars_used=11,
+        provenance=provenance,
+        is_simulated=True,
+    )
+    payload = compose_payload(
+        symbol="TEST",
+        interval="1d",
+        bars=tuple(bars),
+        provider="test",
+        provenance=provenance,
+        quality=quality,
+        market_ts_utc=bars[-1].close_time_utc,
+        ingested_at_utc=base_time + timedelta(days=13),
+        as_of_utc=base_time + timedelta(days=12),
+        is_simulated=True,
+        contract_version="1.0.0",
+        metadata={},
+    )
+    snapshot = MarketSnapshot(
+        snapshot_id=canonical.short_id(payload),
+        symbol="TEST",
+        interval="1d",
+        bars=tuple(bars),
+        provider="test",
+        provenance=provenance,
+        quality=quality,
+        market_ts_utc=bars[-1].close_time_utc,
+        ingested_at_utc=base_time + timedelta(days=13),
+        as_of_utc=base_time + timedelta(days=12),
+        is_simulated=True,
+        content_hash=canonical.content_hash(payload),
+        contract_version="1.0.0",
+    )
+
+    result = build_indicators_payload(
+        snapshot,
+        source="test",
+        symbol="TEST",
+        currency="USD",
+        interval="1d",
+    )
+    serialized = json.dumps(result, allow_nan=False)
+    parsed = json.loads(serialized)
+    assert parsed["swing_points"] == [
+        {
+            "date": "2024-01-06",
+            "type": "HIGH",
+            "price": "50",
+            "confirmed_date": "2024-01-11",
+        }
+    ]
+
+
+def test_swing_anti_lookahead_futuras_velas() -> None:
+    """Anti-lookahead: las velas futuras no cambian los puntos ya confirmados.
+
+    Calculo manual: highs[5]=100, highs[15]=500, el resto 10; lows todos 5.
+    Con 10 velas no hay punto (faltan las 5 posteriores a i=5). Con 11..16 velas
+    el unico punto confirmado es i=5 (HIGH 100, confirmado en i+5=10): el pico
+    de 500 en i=15 no altera el punto ya confirmado.
+    """
+    closes = [D("10")] * 16
+    highs = [D("10")] * 16
+    highs[5] = D("100")
+    highs[15] = D("500")
+    lows = [D("5")] * 16
+    punto = (5, D("100"), "HIGH", "10")
+    assert _swing_high_low(closes[:10], highs[:10], lows[:10]) == ()
+    for n in range(11, 17):
+        assert _swing_high_low(closes[:n], highs[:n], lows[:n]) == (punto,)
+
+
+# End of DET-02 tests

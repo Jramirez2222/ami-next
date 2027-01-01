@@ -26,7 +26,7 @@
           <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19h16"/><path d="M7 16V9"/><path d="M12 16V5"/><path d="M17 16v-7"/></svg></span>
           <span>Analisis</span>
         </a>
-        <div class="nav-item soon" aria-disabled="true"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/></svg></span><span>Estructura</span><span class="tag">pronto</span></div>
+        <div class="nav-item" aria-disabled="false"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/></svg></span><span>Estructura</span></div>
         <div class="nav-item soon" aria-disabled="true"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18"/><path d="M7 8h10"/><path d="M7 16h10"/></svg></span><span>Liquidez</span><span class="tag">pronto</span></div>
         <div class="nav-item soon" aria-disabled="true"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="5" rx="1"/><rect x="4" y="14" width="16" height="5" rx="1"/></svg></span><span>Zonas</span><span class="tag">pronto</span></div>
         <div class="nav-item soon" aria-disabled="true"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4v16"/><path d="M18 4v16"/><path d="M6 8h12"/><path d="M6 16h12"/></svg></span><span>FVG</span><span class="tag">pronto</span></div>
@@ -204,6 +204,14 @@
                 <div class="detail-label">Motivos / limitaciones</div>
                 <ul id="limitations" class="limitations"><li class="muted">Sin datos.</li></ul>
               </div>
+
+              <div class="detail-block">
+                <div class="detail-label">Puntos de estructura</div>
+                <p class="panel-sub muted" id="swing-points-text">Contexto, no es señal de compra o venta. Cada punto se confirma 5 velas después.</p>
+                <ul id="swing-points-list" class="limitations" style="margin-top: 0.5rem; max-height: 15rem; overflow-y: auto; list-style: none; padding: 0;">
+</ul>
+                <div id="swing-points-empty" style="color: var(--muted-color); display: block;">No hay puntos de estructura disponibles</div>
+</div>
               <div class="detail-grid">
                 <div class="detail-item"><div class="detail-label">Snapshot ID</div><div id="detail-snapshot" class="detail-value mono">-</div></div>
                 <div class="detail-item"><div class="detail-label">Content hash</div><div id="detail-hash" class="detail-value mono">-</div></div>
@@ -368,5 +376,42 @@
     </div>
   </div>
   <script src="/static/app.js"></script>
-</body>
+
+<script>
+    function updateSwingPoints(swingPoints) {
+        const swingPointsList = document.getElementById('swing-points-list');
+        const swingPointsEmpty = document.getElementById('swing-points-empty');
+        const swingPointsText = document.getElementById('swing-points-text');
+        
+        // Clear existing points
+        swingPointsList.innerHTML = '';
+        
+        const points = Array.isArray(swingPoints) ? swingPoints : [];
+        swingPointsText.style.display = 'block';
+        if (points.length === 0) {
+            // Show empty state
+            swingPointsEmpty.style.display = 'block';
+            // Always show the text "no es señal de compra o venta"
+            swingPointsText.style.display = 'block';
+            swingPointsList.style.display = 'none';
+        } else {
+            // Hide empty state
+            swingPointsEmpty.style.display = 'none';
+            // Always show the text "no es señal de compra o venta"
+            swingPointsText.style.display = 'block';
+            swingPointsList.style.display = 'block';
+            
+            // Add each point
+            points.forEach(point => {
+                const li = document.createElement('li');
+                li.textContent = point.date + ' · ' + (point.type === 'HIGH' ? 'Máximo' : 'Mínimo') + ': ' + point.price + ' · confirmado con la vela del ' + point.confirmed_date;
+                swingPointsList.appendChild(li);
+            });
+        }
+    }
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        updateSwingPoints([]);
+    });
+</script></body>
 </html>

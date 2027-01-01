@@ -267,3 +267,62 @@ def volatility_20d(
     with localcontext() as ctx:
         ctx.prec = _DECIMAL_PRECISION
         return std * Decimal(periods_per_year).sqrt()
+
+
+# --- Swing High / Swing Low (DET-02) -------------------------------------------
+
+def _swing_high_low(closes: Sequence[Decimal], highs: Sequence[Decimal], lows: Sequence[Decimal]) -> tuple[tuple[int, Decimal, str, str], ...]:
+    """Detecta Swing High y Swing Low según la regla DET-02.
+
+    - Swing high: high[i] estrictamente mayor que los high de las 5 velas
+      anteriores y de las 5 posteriores. Los empates no cuentan.
+    - Swing low: low[i] estrictamente menor que los low de las 5 anteriores y
+      de las 5 posteriores.
+    - Solo velas cerradas. Índice i creciente: 0 es la vela más antigua.
+    - Confirmación al cierre de la vela i+5. Sin esas 5 velas no se muestra.
+    - Sin filtro ATR. Un punto confirmado no se borra por extremos posteriores.
+    - Con menos de 11 velas: "no disponible" (no hay suficientes para 5+5+1).
+
+    Retorna tuplas de (indice, precio, tipo, fecha_confirmacion_idx).
+    El índice es relativo al inicio de la serie. La fecha de confirmación
+    se deriva del cierre de la vela i+5.
+    """
+    n = len(closes)
+    result: list[tuple[int, Decimal, str, str]] = []
+
+    # Menos de 11 velas: no hay suficientes para 5 anteriores + el punto + 5 posteriores
+    if n < 11:
+        return tuple(result)
+
+    # Para cada índice i que tenga 5 velas anteriores y 5 posteriores
+    # i debe cumplir: 5 <= i <= n - 6 (para tener i+5 como último índice válido)
+    for i in range(5, n - 5):
+        # Verificar swing high: high[i] > high[j] para todos j en [i-5, i+5], j != i
+        is_high = True
+        for j in range(i - 5, i + 6):
+            if j == i:
+                continue
+            if highs[j] >= highs[i]:
+                is_high = False
+                break
+
+        # Verificar swing low: low[i] < low[j] para todos j en [i-5, i+5], j != i
+        is_low = True
+        for j in range(i - 5, i + 6):
+            if j == i:
+                continue
+            if lows[j] <= lows[i]:
+                is_low = False
+                break
+
+        if is_high:
+            # Confirmación al cierre de la vela i+5
+            # Fecha de confirmación: índice i+5 de la serie
+            result.append((i, highs[i], "HIGH", str(i + 5)))
+        elif is_low:
+            result.append((i, lows[i], "LOW", str(i + 5)))
+
+    return tuple(result)
+
+
+# End of Swing High / Swing Low (DET-02)

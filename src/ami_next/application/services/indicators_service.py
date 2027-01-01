@@ -1,32 +1,26 @@
 """Servicio de aplicacion: DTO de indicadores auxiliares desde snapshot cerrado.
-
 Orquesta las formulas puras de ``domain/indicators`` (CMP-32) sobre
 ``snapshot.bars`` exclusivamente (nunca usa ``MarketPreview`` ni velas abiertas)
 y devuelve un DTO JSON-serializable para el frontend consumidor (D-009, ARQ-024).
 No altera el snapshot, su payload canonico ni su hash (F1-CANON).
 """
-
 from __future__ import annotations
-
+from datetime import timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from typing import Any
-
 from ami_next.domain.errors import ValidationError
 from ami_next.domain.indicators import (
     IndicatorValue,
     compute_auxiliary_indicators,
+    _swing_high_low,
 )
 from ami_next.domain.models.snapshot import MarketSnapshot
-
 UNAVAILABLE_TEXT = "no disponible"
 TRADING_PERIODS_PER_YEAR = 252
 CRYPTO_PERIODS_PER_YEAR = 365
 _FORMAT_PRECISION = 50
-
-
 def resolve_periods_per_year(symbol: str, interval: str, source: str = "") -> int:
     """Periodos por ano para annualizar la volatilidad diaria.
-
     - ``interval == "1d"`` y cripto spot (``source == "binance"`` o simbolo
       terminado en ``USDT``/``USDC``): 365 dias de calendario (cripto 24/7).
     - Cualquier otro caso: 252 sesiones (convencion de renta variable).
@@ -37,16 +31,12 @@ def resolve_periods_per_year(symbol: str, interval: str, source: str = "") -> in
     ):
         return CRYPTO_PERIODS_PER_YEAR
     return TRADING_PERIODS_PER_YEAR
-
-
 def _quantize_text(value: Decimal, places: int) -> str:
     quantum = Decimal(1).scaleb(-places)
     with localcontext() as ctx:
         ctx.prec = _FORMAT_PRECISION
         quantized = value.quantize(quantum, rounding=ROUND_HALF_UP)
     return format(quantized, "f")
-
-
 def _number_display(value: Decimal) -> str:
     magnitude = abs(value)
     if magnitude >= 1000:
@@ -57,8 +47,6 @@ def _number_display(value: Decimal) -> str:
     if Decimal(text) == 0 and value != 0:
         return _quantize_text(value, 10)
     return text
-
-
 def _display_for(key: str, value: Decimal | None, available: bool) -> str:
     if not available or value is None:
         return UNAVAILABLE_TEXT
@@ -70,22 +58,20 @@ def _display_for(key: str, value: Decimal | None, available: bool) -> str:
             pct = value * Decimal(100)
         return _quantize_text(pct, 2) + " %"
     return _number_display(value)
-
-
 def _optional_decimal_text(value: Decimal | None, available: bool) -> str | None:
     if not available or value is None:
         return None
     return format(value, "f")
-
-
 def _series_payload(series: tuple[Decimal | None, ...]) -> list[str | None]:
     return [format(v, "f") if v is not None else None for v in series]
-
-
 def _series_display(key: str, series: tuple[Decimal | None, ...]) -> list[str]:
     return [_display_for(key, v, v is not None) for v in series]
-
-
+def _swing_date_text(bar: Any, interval: str) -> str:
+    """Fecha visible del punto: solo dia en 1d; dia y hora UTC en intervalos menores."""
+    instant = bar.open_time_utc.astimezone(timezone.utc)
+    if interval == "1d":
+        return instant.date().isoformat()
+    return instant.strftime("%Y-%m-%d %H:%M UTC")
 def _card_payload(
     item: IndicatorValue,
     *,
@@ -110,8 +96,6 @@ def _card_payload(
         "reason": reason,
         "unit": item.unit,
     }
-
-
 def build_indicators_payload(
     snapshot: MarketSnapshot | None,
     *,
@@ -122,13 +106,11 @@ def build_indicators_payload(
     periods_per_year: int | None = None,
 ) -> dict[str, Any]:
     """Construye el DTO de indicadores a partir solo de ``snapshot.bars``.
-
     Si ``snapshot`` es ``None`` (o no tiene velas), todos los indicadores se
     reportan como no disponibles (``value=None``, ``display="no disponible"``).
     """
     if snapshot is not None and type(snapshot) is not MarketSnapshot:
         raise ValidationError("snapshot: se exige MarketSnapshot o None")
-
     has_snapshot = snapshot is not None and bool(snapshot.bars)
     if has_snapshot and snapshot is not None:
         closes = tuple(bar.close for bar in snapshot.bars)
@@ -140,20 +122,36 @@ def build_indicators_payload(
         eff_symbol = symbol
         eff_interval = interval or "1d"
         eff_currency = currency
-
     if periods_per_year is not None:
         if type(periods_per_year) is not int or periods_per_year < 1:
             raise ValidationError("periods_per_year: se exige entero >= 1")
         ppy = periods_per_year
     else:
         ppy = resolve_periods_per_year(eff_symbol, eff_interval, source)
-
+    # --- Compute swing high/low points (DET-02) ---
+    # Solo se calcula cuando hay suficientes velas cerradas (minimo 11: 5 anteriores + el punto + 5 posteriores)
+    swing_points: tuple[dict[str, str], ...] = ()
+    if has_snapshot and snapshot is not None and len(snapshot.bars) >= 11:
+        closes_list = tuple(bar.close for bar in snapshot.bars)
+        highs_list = tuple(bar.high for bar in snapshot.bars)
+        lows_list = tuple(bar.low for bar in snapshot.bars)
+        swing_result = _swing_high_low(closes_list, highs_list, lows_list)
+        swing_points = tuple(
+            {
+                "date": _swing_date_text(snapshot.bars[idx], eff_interval),
+                "type": tipo,
+                "price": str(precio) if precio is not None else "",
+                "confirmed_date": _swing_date_text(
+                    snapshot.bars[int(confirmacion_idx)], eff_interval
+                ),
+            }
+            for idx, precio, tipo, confirmacion_idx in swing_result
+        )
     result = compute_auxiliary_indicators(
         closes,
         periods_per_year=ppy,
         currency=eff_currency,
     )
-
     cards = [
         _card_payload(result.ema20, has_snapshot=has_snapshot),
         _card_payload(result.ema50, has_snapshot=has_snapshot),
@@ -162,7 +160,6 @@ def build_indicators_payload(
         _card_payload(result.macd, has_snapshot=has_snapshot),
         _card_payload(result.volatility_20d, has_snapshot=has_snapshot),
     ]
-
     macd_card = cards[4]
     macd_available = bool(has_snapshot and result.macd.value is not None)
     macd_card["signal"] = _optional_decimal_text(result.macd_signal_value, macd_available)
@@ -171,7 +168,6 @@ def build_indicators_payload(
     macd_card["histogram_display"] = _display_for(
         "macd", result.macd_histogram_value, macd_available
     )
-
     def _overlay(
         card: dict[str, Any],
         series: tuple[Decimal | None, ...],
@@ -189,10 +185,8 @@ def build_indicators_payload(
                 _series_display(card["key"], series) if has_snapshot else []
             ),
         }
-
     rsi_card = cards[3]
     macd_reason = macd_card["reason"]
-
     return {
         "available": has_snapshot,
         "snapshot_id": snapshot.snapshot_id if (has_snapshot and snapshot is not None) else None,
@@ -204,6 +198,7 @@ def build_indicators_payload(
         "n_bars": result.n_bars if has_snapshot else 0,
         "interval": eff_interval,
         "periods_per_year": ppy,
+        "swing_points": swing_points,
         "precision": "decimal",
         "unavailable_label": UNAVAILABLE_TEXT,
         "cards": cards,
