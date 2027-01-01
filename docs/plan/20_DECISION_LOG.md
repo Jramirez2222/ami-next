@@ -34,6 +34,7 @@ Estado: BORRADOR · 2026-11-27 · v0.1
 | D-024 | Código de AMI NEXT en `ami-next/` aislado de `backend/`. | Este expediente | [PROPUESTA] |
 | D-025 | Monolito modular con API + trabajador + SPA. | Este expediente | [PROPUESTA] |
 | D-026 | Implementación de Swing High/Low (DET-02) en el dominio, DTO y UI. | F3 | [APROBADO] | -- DP-06 limitado a DET-02; D-008 sin cambios |
+| D-027 | Regla DET-06/DET-07 (Equal Highs/Lows): entrada swings confirmados DET-02 (solo velas cerradas); referencia = primer swing (no recalcula); otro swing se une si abs(p-ref) <= ref*tol, tol=0.001 configurable; se muestra desde el segundo swing confirmado; roto si cierre posterior al primer swing supera ref*(1+tol) en máximos o cae bajo ref*(1-tol) en mínimos; nivel roto no admite más swings (si ya tenía dos, se conserva como roto); si encaja en varios niveles activos usa el más antiguo. Limitación: no detecta máximos/mínimos iguales que DET-02 descarta por cercanía. Adelanto de DET-06/07 desde F4 por dependencia satisfecha con DET-02. DP-03 no resuelto. | F4->adelantado | [APROBADO] | -- Regla autorizada por propietario; D-008/DP-03 sin cambios |
 
 ## 2. Decisiones pendientes (DP-nn)
 
@@ -44,7 +45,7 @@ Estado: BORRADOR · 2026-11-27 · v0.1
 | DP-03 | Designación de la persona responsable del dominio. | Cierre de detectores | [PENDIENTE] |
 | DP-04 | Ámbito de activos de AMI NEXT. | F1, F2 | [PENDIENTE] |
 | DP-05 | Fuente de datos gratuita y con licencia para intradía. | F2 | [PENDIENTE] |
-| DP-06 | Reglas exactas de los 16 detectores. **Solo DET-02 (Swing High/Low) resuelto; los 15 restantes siguen pendientes.** | F3 | [APROBADO] |
+| DP-06 | Reglas exactas de los 16 detectores. **Resueltos: DET-02 (Swing High/Low) y DET-06/DET-07 (Equal Highs/Lows, adelantados de F4). Los 13 restantes siguen pendientes.** | F3/F4 | [APROBADO] |
 | DP-07 | Stack tecnológico concreto. | F1 | [PENDIENTE] |
 
 ## 3. ADRs adicionales (derivados)

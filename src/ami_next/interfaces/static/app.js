@@ -577,6 +577,12 @@
     if (typeof window.updateSwingPoints === "function") {
       window.updateSwingPoints(swingPoints);
     }
+    var equalLevels = lastIndicatorsDto && Array.isArray(lastIndicatorsDto.equal_levels)
+      ? lastIndicatorsDto.equal_levels
+      : [];
+    if (typeof window.updateEqualLevels === "function") {
+      window.updateEqualLevels(equalLevels);
+    }
     renderIndicatorCards(lastIndicatorsDto);
 
     if (indicatorsMeta) {
@@ -864,8 +870,60 @@
   setText(detailHash, "-");
   setText(detailFirst, "-");
   setText(detailLast, "-");
+  window.updateSwingPoints = function (swingPoints) {
+    var swingPointsList = document.getElementById("swing-points-list");
+    var swingPointsEmpty = document.getElementById("swing-points-empty");
+    var swingPointsText = document.getElementById("swing-points-text");
+    if (!swingPointsList || !swingPointsEmpty || !swingPointsText) return;
+    swingPointsList.innerHTML = "";
+    var points = Array.isArray(swingPoints) ? swingPoints : [];
+    swingPointsText.style.display = "block";
+    if (points.length === 0) {
+      swingPointsEmpty.style.display = "block";
+      swingPointsList.style.display = "none";
+    } else {
+      swingPointsEmpty.style.display = "none";
+      swingPointsList.style.display = "block";
+      points.forEach(function (point) {
+        var li = document.createElement("li");
+        li.textContent = point.date + " · " + (point.type === "HIGH" ? "Máximo" : "Mínimo") + ": " + point.price + " · confirmado con la vela del " + point.confirmed_date;
+        swingPointsList.appendChild(li);
+      });
+    }
+  };
+
+  window.updateEqualLevels = function (equalLevels) {
+    var list = document.getElementById("equal-levels-list");
+    var empty = document.getElementById("equal-levels-empty");
+    var text = document.getElementById("equal-levels-text");
+    if (!list || !empty || !text) return;
+    list.innerHTML = "";
+    var levels = Array.isArray(equalLevels) ? equalLevels : [];
+    text.style.display = "block";
+    if (levels.length === 0) {
+      empty.style.display = "block";
+      list.style.display = "none";
+    } else {
+      empty.style.display = "none";
+      list.style.display = "block";
+      levels.forEach(function (level) {
+        var li = document.createElement("li");
+        var label = level.type === "HIGH" ? "Máximos iguales" : "Mínimos iguales";
+        var dates = Array.isArray(level.swing_dates) ? level.swing_dates.join(", ") : "";
+        var msg = label + " · ref " + level.ref_price + " · toques: " + dates + " · confirmado: " + level.confirmed_date + " · estado: " + (level.status === "broken" ? "roto" : "activo");
+        if (level.status === "broken" && level.broken_date) {
+          msg += " · ruptura: " + level.broken_date;
+        }
+        li.textContent = msg;
+        list.appendChild(li);
+      });
+    }
+  };
+
   renderLimitations([]);
   showChartEmpty("Sin grafico", "Ejecuta un analisis para generar un snapshot.");
   renderIndicators(null, "");
+  window.updateSwingPoints([]);
+  window.updateEqualLevels([]);
   setSource("binance");
 })();

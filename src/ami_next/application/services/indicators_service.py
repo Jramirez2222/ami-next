@@ -16,6 +16,7 @@ from ami_next.domain.errors import ValidationError
 from ami_next.domain.indicators import (
     IndicatorValue,
     compute_auxiliary_indicators,
+    _equal_highs_lows,
     _swing_high_low,
 )
 from ami_next.domain.models.snapshot import MarketSnapshot
@@ -160,6 +161,7 @@ def build_indicators_payload(
     # --- Compute swing high/low points (DET-02) ---
     # Solo se calcula cuando hay suficientes velas cerradas (minimo 11: 5 anteriores + el punto + 5 posteriores)
     swing_points: tuple[dict[str, str], ...] = ()
+    equal_levels: tuple[dict[str, object], ...] = ()
     if has_snapshot and snapshot is not None and len(snapshot.bars) >= 11:
         closes_list = tuple(bar.close for bar in snapshot.bars)
         highs_list = tuple(bar.high for bar in snapshot.bars)
@@ -175,6 +177,28 @@ def build_indicators_payload(
                 ),
             }
             for idx, precio, tipo, confirmacion_idx in swing_result
+        )
+        # --- Equal Highs / Equal Lows (DET-06 / DET-07) ---
+        equal_domain = _equal_highs_lows(swing_result, closes_list)
+        equal_levels = tuple(
+            {
+                "type": lvl["type"],
+                "ref_price": format(lvl["ref_price"], "f"),
+                "swing_dates": [
+                    _swing_date_text(snapshot.bars[i], eff_interval)
+                    for i in lvl["swing_indices"]  # type: ignore[union-attr]
+                ],
+                "confirmed_date": _swing_date_text(
+                    snapshot.bars[int(lvl["confirmed_idx"])], eff_interval  # type: ignore[arg-type]
+                ),
+                "status": lvl["status"],
+                "broken_date": (
+                    _swing_date_text(snapshot.bars[int(lvl["broken_idx"])], eff_interval)  # type: ignore[arg-type]
+                    if lvl["broken_idx"] is not None
+                    else None
+                ),
+            }
+            for lvl in equal_domain
         )
 
     result = compute_auxiliary_indicators(
@@ -234,6 +258,7 @@ def build_indicators_payload(
         "interval": eff_interval,
         "periods_per_year": ppy,
         "swing_points": swing_points,
+        "equal_levels": equal_levels,
         "precision": "decimal",
         "unavailable_label": UNAVAILABLE_TEXT,
         "cards": cards,

@@ -326,3 +326,156 @@ def _swing_high_low(closes: Sequence[Decimal], highs: Sequence[Decimal], lows: S
 
 
 # End of Swing High / Swing Low (DET-02)
+
+
+# --- Equal Highs / Equal Lows (DET-06 / DET-07) --------------------------------
+
+
+def _equal_highs_lows(
+    swings: Sequence[tuple[int, Decimal, str, str]],
+    closes: Sequence[Decimal],
+    tol: Decimal = Decimal("0.001"),
+) -> tuple[dict[str, object], ...]:
+    """Detecta Equal Highs/Lows (DET-06/DET-07) sobre swings confirmados de DET-02.
+
+    Reglas (autorizadas por propietario, 2026-05):
+    - Entrada: swings confirmados de DET-02, solo velas cerradas.
+    - Nivel: la referencia es el primer swing (no se recalcula). Otro swing
+      se une si abs(p - ref) <= ref * tol, con tol = 0.001 configurable.
+    - Se muestra desde que se confirma el segundo swing.
+    - Roto: un cierre posterior al primer swing por encima de ref*(1+tol)
+      en máximos, o por debajo de ref*(1-tol) en mínimos. Un nivel roto
+      no admite más swings; si ya tenía dos, se conserva como "roto".
+    - Si un swing encaja en varios niveles activos, usa el más antiguo.
+    - Limitación: no detecta máximos o mínimos iguales que DET-02 descarta
+      por cercanía.
+
+    Retorna dicts con: type, ref_price, ref_idx, swing_indices, confirmed_idx,
+    status ("active"/"broken"), broken_idx (int|None).
+    """
+    if not isinstance(tol, Decimal) or not tol.is_finite() or tol < _ZERO:
+        raise ValidationError("tol: se exige Decimal finito >= 0")
+    # Validar cierres (reutiliza validacion de dominio)
+    close_values = _validate_closes(closes)
+    # Normalizar/validar swings minimos
+    normalized: list[tuple[int, Decimal, str, int]] = []
+    for item in swings:
+        if not isinstance(item, tuple) or len(item) != 4:
+            raise ValidationError("swing: se exige tupla (idx, price, type, confirm_idx)")
+        idx, price, kind, confirm_idx_raw = item
+        _require_positive_int(idx, "swing.idx", minimum=0)
+        if not isinstance(price, Decimal) or not price.is_finite():
+            raise ValidationError("swing.price: se exige Decimal finito")
+        if kind not in ("HIGH", "LOW"):
+            raise ValidationError("swing.type: se exige 'HIGH' o 'LOW'")
+        confirm_idx = int(confirm_idx_raw) if not isinstance(confirm_idx_raw, int) else confirm_idx_raw
+        _require_positive_int(confirm_idx, "swing.confirm_idx", minimum=0)
+        if idx >= len(close_values) or confirm_idx >= len(close_values):
+            # Swing fuera de rango respecto a los cierres provistos: ignorar de forma segura.
+            continue
+        normalized.append((idx, price, kind, confirm_idx))
+    normalized.sort(key=lambda s: (s[0], s[3]))
+
+    levels: list[dict[str, object]] = []
+
+    def _matches(level: dict[str, object], price: Decimal) -> bool:
+        ref = level["ref_price"]
+        assert isinstance(ref, Decimal)
+        # abs(p - ref) <= ref * tol  (ref es el primer swing, no se recalcula)
+        return abs(price - ref) <= ref * tol
+
+    def _is_broken(level: dict[str, object], close_price: Decimal) -> bool:
+        ref = level["ref_price"]
+        assert isinstance(ref, Decimal)
+        if level["type"] == "HIGH":
+            return close_price > ref * (_ONE + tol)
+        return close_price < ref * (_ONE - tol)
+
+    # Evaluar en orden cronologico. Para cada swing, primero aplicar cierres
+    # entre el ultimo evento y este swing (para detectar rupturas antes de unir),
+    # luego incorporar el swing.
+    last_close_idx = -1
+    for idx, price, kind, confirm_idx in normalized:
+        # aplicar cierres posteriores al ref de cada nivel activo hasta idx (inclusive)
+        # pero solo cierres > ref_idx y > last_close_idx procesado por nivel; simplificamos
+        # revisando desde last_close_idx+1 hasta idx.
+        for c_idx in range(last_close_idx + 1, min(idx, len(close_values) - 1) + 1):
+            c_price = close_values[c_idx]
+            for level in levels:
+                if level["status"] != "active":
+                    continue
+                ref_idx = level["ref_idx"]
+                assert isinstance(ref_idx, int)
+                if c_idx <= ref_idx:
+                    continue
+                if _is_broken(level, c_price):
+                    level["status"] = "broken"
+                    level["broken_idx"] = c_idx
+        last_close_idx = max(last_close_idx, idx)
+
+        # intentar unir a nivel activo existente (mas antiguo primero)
+        joined = False
+        for level in levels:
+            if level["status"] != "active":
+                continue
+            if level["type"] != kind:
+                continue
+            if _matches(level, price):
+                swing_indices = level["swing_indices"]
+                assert isinstance(swing_indices, list)
+                swing_indices.append(idx)
+                if len(swing_indices) == 2:
+                    level["confirmed_idx"] = confirm_idx
+                joined = True
+                break
+        if not joined:
+            levels.append(
+                {
+                    "type": kind,
+                    "ref_price": price,
+                    "ref_idx": idx,
+                    "swing_indices": [idx],
+                    "confirmed_idx": None,
+                    "status": "active",
+                    "broken_idx": None,
+                }
+            )
+
+    # aplicar cierres restantes despues del ultimo swing
+    for c_idx in range(last_close_idx + 1, len(close_values)):
+        c_price = close_values[c_idx]
+        for level in levels:
+            if level["status"] != "active":
+                continue
+            ref_idx = level["ref_idx"]
+            assert isinstance(ref_idx, int)
+            if c_idx <= ref_idx:
+                continue
+            if _is_broken(level, c_price):
+                level["status"] = "broken"
+                level["broken_idx"] = c_idx
+
+    out: list[dict[str, object]] = []
+    for level in levels:
+        swing_indices = level["swing_indices"]
+        assert isinstance(swing_indices, list)
+        if len(swing_indices) < 2:
+            continue
+        confirmed_idx = level["confirmed_idx"]
+        if not isinstance(confirmed_idx, int):
+            continue
+        out.append(
+            {
+                "type": level["type"],
+                "ref_price": level["ref_price"],
+                "ref_idx": level["ref_idx"],
+                "swing_indices": tuple(swing_indices),
+                "confirmed_idx": confirmed_idx,
+                "status": level["status"],
+                "broken_idx": level["broken_idx"],
+            }
+        )
+    return tuple(out)
+
+
+# End of Equal Highs / Equal Lows (DET-06 / DET-07)

@@ -15,6 +15,7 @@ import pytest
 
 from ami_next.domain.errors import ValidationError
 from ami_next.domain.indicators import (
+    _equal_highs_lows,
     _swing_high_low,
     compute_auxiliary_indicators,
     ema,
@@ -739,3 +740,303 @@ def test_swing_anti_lookahead_futuras_velas() -> None:
 
 
 # End of DET-02 tests
+
+
+# --- DET-06 / DET-07: Equal Highs / Equal Lows --------------------------------
+
+
+def test_equal_high_par_valido() -> None:
+    """Par valido: ref=100, segundo=100.05, tol=0.001 => |0.05| <= 0.1."""
+    closes = [D("50")] * 21
+    swings = (
+        (5, D("100"), "HIGH", "10"),
+        (15, D("100.05"), "HIGH", "20"),
+    )
+    result = _equal_highs_lows(swings, closes)
+    assert result == (
+        {
+            "type": "HIGH",
+            "ref_price": D("100"),
+            "ref_idx": 5,
+            "swing_indices": (5, 15),
+            "confirmed_idx": 20,
+            "status": "active",
+            "broken_idx": None,
+        },
+    )
+
+
+def test_equal_high_borde_y_fuera_tolerancia() -> None:
+    """Borde incluido (100.10) y fuera excluido (100.11) con ref=100, tol=0.001."""
+    closes = [D("50")] * 35
+    swings = (
+        (5, D("100"), "HIGH", "10"),
+        (15, D("100.10"), "HIGH", "20"),  # borde: |0.10| <= 100*0.001 = 0.10
+        (25, D("100.11"), "HIGH", "30"),  # fuera: |0.11| <= 0.10 es falso
+    )
+    result = _equal_highs_lows(swings, closes)
+    assert len(result) == 1
+    level = result[0]
+    assert level["type"] == "HIGH"
+    assert level["ref_price"] == D("100")
+    assert level["swing_indices"] == (5, 15)
+    assert level["confirmed_idx"] == 20
+    assert level["status"] == "active"
+    assert level["broken_idx"] is None
+
+
+def test_equal_high_tres_toques() -> None:
+    """Tres toques en un mismo nivel: confirmacion se mantiene en el segundo."""
+    closes = [D("50")] * 35
+    swings = (
+        (5, D("100"), "HIGH", "10"),
+        (15, D("100.05"), "HIGH", "20"),
+        (25, D("99.95"), "HIGH", "30"),
+    )
+    # |100.05-100|=0.05 <= 0.1; |99.95-100|=0.05 <= 0.1
+    result = _equal_highs_lows(swings, closes)
+    assert result == (
+        {
+            "type": "HIGH",
+            "ref_price": D("100"),
+            "ref_idx": 5,
+            "swing_indices": (5, 15, 25),
+            "confirmed_idx": 20,
+            "status": "active",
+            "broken_idx": None,
+        },
+    )
+
+
+def test_equal_high_ruptura_antes_de_confirmar() -> None:
+    """Si rompe antes del segundo swing, el nivel no se emite."""
+    closes = [D("50")] * 25
+    closes[12] = D("101")  # > 100*1.001 = 100.1 => rompe antes del 2do swing
+    swings = (
+        (5, D("100"), "HIGH", "10"),
+        (15, D("100.05"), "HIGH", "20"),
+    )
+    result = _equal_highs_lows(swings, closes)
+    assert result == ()
+
+
+def test_equal_high_ruptura_despues_de_confirmar() -> None:
+    """Si rompe despues de confirmar, se conserva como roto."""
+    closes = [D("50")] * 30
+    closes[22] = D("100.2")  # > 100.1 => rompe despues de confirmar
+    swings = (
+        (5, D("100"), "HIGH", "10"),
+        (15, D("100.05"), "HIGH", "20"),
+    )
+    result = _equal_highs_lows(swings, closes)
+    assert result == (
+        {
+            "type": "HIGH",
+            "ref_price": D("100"),
+            "ref_idx": 5,
+            "swing_indices": (5, 15),
+            "confirmed_idx": 20,
+            "status": "broken",
+            "broken_idx": 22,
+        },
+    )
+
+
+def test_equal_high_roto_no_admite_mas_swings() -> None:
+    """Un nivel roto no admite mas swings."""
+    closes = [D("50")] * 35
+    closes[22] = D("100.2")  # rompe
+    swings = (
+        (5, D("100"), "HIGH", "10"),
+        (15, D("100.05"), "HIGH", "20"),
+        (28, D("100.02"), "HIGH", "33"),
+    )
+    result = _equal_highs_lows(swings, closes)
+    assert len(result) == 1
+    assert result[0]["swing_indices"] == (5, 15)
+    assert result[0]["status"] == "broken"
+    assert result[0]["broken_idx"] == 22
+
+
+def test_equal_high_menos_de_dos_swings() -> None:
+    """Con menos de dos swings no se emite nivel."""
+    closes = [D("50")] * 20
+    swings = ((5, D("100"), "HIGH", "10"),)
+    assert _equal_highs_lows(swings, closes) == ()
+    assert _equal_highs_lows((), closes) == ()
+
+
+def test_equal_high_usa_nivel_mas_antiguo_cuando_encaja_en_varios() -> None:
+    """Si encaja en varios niveles activos, usa el mas antiguo."""
+    closes = [D("50")] * 35
+    swings = (
+        (5, D("100"), "HIGH", "10"),     # nivel A ref=100
+        (15, D("100.2"), "HIGH", "20"),   # |0.2|>0.1 => nivel B ref=100.2
+        (25, D("100.1"), "HIGH", "30"),   # encaja en A (0.1<=0.1) y en B (0.1<=0.1002) => A
+    )
+    result = _equal_highs_lows(swings, closes)
+    assert len(result) == 1
+    assert result[0]["ref_price"] == D("100")
+    assert result[0]["swing_indices"] == (5, 25)
+    assert result[0]["confirmed_idx"] == 30
+
+
+def test_equal_low_par_valido_y_ruptura() -> None:
+    """LOW simetrico: par valido y ruptura por debajo de ref*(1-tol)."""
+    closes = [D("150")] * 30
+    swings = (
+        (5, D("100"), "LOW", "10"),
+        (15, D("99.95"), "LOW", "20"),
+    )
+    # |99.95-100|=0.05 <= 100*0.001=0.1 => par valido
+    r1 = _equal_highs_lows(swings, [D("150")] * 21)
+    assert len(r1) == 1
+    assert r1[0]["type"] == "LOW"
+    assert r1[0]["ref_price"] == D("100")
+    assert r1[0]["swing_indices"] == (5, 15)
+    assert r1[0]["confirmed_idx"] == 20
+    assert r1[0]["status"] == "active"
+
+    # ruptura: close < 100*(1-0.001)=99.9
+    closes[22] = D("99.8")
+    r2 = _equal_highs_lows(swings, closes)
+    assert r2[0]["status"] == "broken"
+    assert r2[0]["broken_idx"] == 22
+
+
+def test_equal_high_anti_lookahead_futuras_velas() -> None:
+    """Velas futuras pueden marcar roto, no borrar ni adelantar niveles."""
+    swings = (
+        (5, D("100"), "HIGH", "10"),
+        (15, D("100.05"), "HIGH", "20"),
+    )
+    closes_short = [D("50")] * 21
+    r1 = _equal_highs_lows(swings, closes_short)
+    assert len(r1) == 1
+    assert r1[0]["status"] == "active"
+    assert r1[0]["swing_indices"] == (5, 15)
+    assert r1[0]["confirmed_idx"] == 20
+
+    closes_long = [D("50")] * 30
+    closes_long[25] = D("101")  # ruptura futura
+    r2 = _equal_highs_lows(swings, closes_long)
+    assert len(r2) == 1
+    assert r2[0]["status"] == "broken"
+    assert r2[0]["broken_idx"] == 25
+    # no borra ni adelanta
+    assert r2[0]["swing_indices"] == (5, 15)
+    assert r2[0]["confirmed_idx"] == 20
+    assert r2[0]["ref_price"] == D("100")
+    assert r2[0]["ref_idx"] == 5
+
+
+def test_equal_levels_dto_estructura_y_json_serializable() -> None:
+    """DTO de equal levels: estructura esperada y JSON serializable."""
+    from datetime import datetime, timedelta, timezone
+    import json
+
+    from ami_next.application.services.indicators_service import build_indicators_payload
+    from ami_next.domain import canonical
+    from ami_next.domain.models.snapshot import (
+        Candle,
+        MarketSnapshot,
+        Provenance,
+        QualityReport,
+        compose_payload,
+    )
+
+    base_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    bars = []
+    for i in range(25):
+        bar_time = base_time + timedelta(days=i)
+        if i == 5:
+            high = D("100")
+        elif i == 15:
+            high = D("100.05")
+        else:
+            high = D("60")
+        bars.append(
+            Candle(
+                open_time_utc=bar_time,
+                close_time_utc=bar_time + timedelta(days=1),
+                available_at_utc=bar_time + timedelta(days=1),
+                open=D("15"),
+                high=high,
+                low=D("10"),
+                close=D("50"),
+                volume=D("100"),
+                currency="USD",
+                provider="test",
+                is_simulated=True,
+            )
+        )
+
+    provenance = Provenance(
+        source_type="simulated",
+        provider="test",
+        license="MIT",
+        fetched_at_utc=base_time,
+        is_simulated=True,
+    )
+    quality = QualityReport(
+        quality_status="ok",
+        staleness_minutes=0,
+        bars_used=25,
+        provenance=provenance,
+        is_simulated=True,
+    )
+    payload = compose_payload(
+        symbol="TEST",
+        interval="1d",
+        bars=tuple(bars),
+        provider="test",
+        provenance=provenance,
+        quality=quality,
+        market_ts_utc=bars[-1].close_time_utc,
+        ingested_at_utc=base_time + timedelta(days=27),
+        as_of_utc=base_time + timedelta(days=26),
+        is_simulated=True,
+        contract_version="1.0.0",
+        metadata={},
+    )
+    snapshot = MarketSnapshot(
+        snapshot_id=canonical.short_id(payload),
+        symbol="TEST",
+        interval="1d",
+        bars=tuple(bars),
+        provider="test",
+        provenance=provenance,
+        quality=quality,
+        market_ts_utc=bars[-1].close_time_utc,
+        ingested_at_utc=base_time + timedelta(days=27),
+        as_of_utc=base_time + timedelta(days=26),
+        is_simulated=True,
+        content_hash=canonical.content_hash(payload),
+        contract_version="1.0.0",
+    )
+
+    result = build_indicators_payload(
+        snapshot,
+        source="test",
+        symbol="TEST",
+        currency="USD",
+        interval="1d",
+    )
+    assert "equal_levels" in result
+    levels = result["equal_levels"]
+    assert levels == (
+        {
+            "type": "HIGH",
+            "ref_price": "100",
+            "swing_dates": ["2024-01-06", "2024-01-16"],
+            "confirmed_date": "2024-01-21",
+            "status": "active",
+            "broken_date": None,
+        },
+    )
+    # precios con format(x, "f") y DTO serializable
+    assert levels[0]["ref_price"] == format(D("100"), "f")
+    serialized = json.dumps(result, allow_nan=False)
+    parsed = json.loads(serialized)
+    assert parsed["equal_levels"][0]["ref_price"] == "100"
+    assert parsed["equal_levels"][0]["status"] == "active"

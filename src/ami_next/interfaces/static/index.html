@@ -212,6 +212,14 @@
 </ul>
                 <div id="swing-points-empty" style="color: var(--muted-color); display: block;">No hay puntos de estructura disponibles</div>
 </div>
+
+              <div class="detail-block">
+                <div class="detail-label">Máximos/mínimos iguales</div>
+                <p class="panel-sub muted" id="equal-levels-text">Contexto, no es señal de compra o venta. Se muestra desde el segundo toque confirmado; puede quedar roto por un cierre posterior. No detecta máximos/mínimos iguales que DET-02 descarta por cercanía.</p>
+                <ul id="equal-levels-list" class="limitations" style="margin-top: 0.5rem; max-height: 15rem; overflow-y: auto; list-style: none; padding: 0;">
+</ul>
+                <div id="equal-levels-empty" style="color: var(--muted-color); display: block;">No hay niveles iguales disponibles</div>
+              </div>
               <div class="detail-grid">
                 <div class="detail-item"><div class="detail-label">Snapshot ID</div><div id="detail-snapshot" class="detail-value mono">-</div></div>
                 <div class="detail-item"><div class="detail-label">Content hash</div><div id="detail-hash" class="detail-value mono">-</div></div>
@@ -377,41 +385,5 @@
   </div>
   <script src="/static/app.js"></script>
 
-<script>
-    function updateSwingPoints(swingPoints) {
-        const swingPointsList = document.getElementById('swing-points-list');
-        const swingPointsEmpty = document.getElementById('swing-points-empty');
-        const swingPointsText = document.getElementById('swing-points-text');
-        
-        // Clear existing points
-        swingPointsList.innerHTML = '';
-        
-        const points = Array.isArray(swingPoints) ? swingPoints : [];
-        swingPointsText.style.display = 'block';
-        if (points.length === 0) {
-            // Show empty state
-            swingPointsEmpty.style.display = 'block';
-            // Always show the text "no es señal de compra o venta"
-            swingPointsText.style.display = 'block';
-            swingPointsList.style.display = 'none';
-        } else {
-            // Hide empty state
-            swingPointsEmpty.style.display = 'none';
-            // Always show the text "no es señal de compra o venta"
-            swingPointsText.style.display = 'block';
-            swingPointsList.style.display = 'block';
-            
-            // Add each point
-            points.forEach(point => {
-                const li = document.createElement('li');
-                li.textContent = point.date + ' · ' + (point.type === 'HIGH' ? 'Máximo' : 'Mínimo') + ': ' + point.price + ' · confirmado con la vela del ' + point.confirmed_date;
-                swingPointsList.appendChild(li);
-            });
-        }
-    }
-    
-    document.addEventListener('DOMContentLoaded', function() {
-        updateSwingPoints([]);
-    });
-</script></body>
+</body>
 </html>
