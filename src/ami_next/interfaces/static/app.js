@@ -290,6 +290,41 @@
       }
     });
 
+    // Marcadores de puntos swing (solo dibujo, datos del DTO; sin recalculo)
+    if (toggleSwings && toggleSwings.checked && lastIndicatorsDto && Array.isArray(lastIndicatorsDto.swing_points)) {
+      var swingMap = {};
+      lastIndicatorsDto.swing_points.forEach(function (pt) {
+        if (pt && pt.date) swingMap[pt.date] = pt;
+      });
+      bars.forEach(function (bar, i) {
+        var key = barDateKey(bar);
+        var pt = swingMap[key];
+        if (!pt) return;
+        var xCenter = margin.left + (i + 0.5) * slot;
+        if (pt.type === "HIGH") {
+          var tipY = yFor(bar.high) - 10;
+          var baseY = tipY - 8;
+          var hw = Math.max(3, Math.min(6, slot * 0.2));
+          priceChart.appendChild(svgEl("polygon", {
+            points: xCenter.toFixed(2) + "," + tipY.toFixed(2) + " " + (xCenter - hw).toFixed(2) + "," + baseY.toFixed(2) + " " + (xCenter + hw).toFixed(2) + "," + baseY.toFixed(2),
+            fill: "#f59e0b",
+            stroke: "#f59e0b",
+            "stroke-width": "1"
+          }));
+        } else if (pt.type === "LOW") {
+          var tipY2 = yFor(bar.low) + 10;
+          var baseY2 = tipY2 + 8;
+          var hw2 = Math.max(3, Math.min(6, slot * 0.2));
+          priceChart.appendChild(svgEl("polygon", {
+            points: xCenter.toFixed(2) + "," + tipY2.toFixed(2) + " " + (xCenter - hw2).toFixed(2) + "," + baseY2.toFixed(2) + " " + (xCenter + hw2).toFixed(2) + "," + baseY2.toFixed(2),
+            fill: "#22d3ee",
+            stroke: "#22d3ee",
+            "stroke-width": "1"
+          }));
+        }
+      });
+    }
+
     return { width: width, margin: margin, plotW: plotW, n: n, slot: slot };
   }
 
@@ -367,7 +402,33 @@
     } else {
       parts.push("Indicadores: " + UNAVAILABLE_TEXT);
     }
+    var swingPt = bar ? swingPointForBar(bar) : null;
+    if (swingPt) {
+      var swingLabel = swingPt.type === "HIGH" ? "Máximo" : "Mínimo";
+      parts.push("Punto: " + swingLabel + " " + swingPt.price + " (confirma " + swingPt.confirmed_date + ")");
+    }
     setText(hoverDetail, parts.join("  |  "));
+  }
+
+  function barDateKey(bar) {
+    var iso = String((bar && bar.open_time_utc) || "");
+    var interval = (lastIndicatorsDto && lastIndicatorsDto.interval) || "1d";
+    if (interval === "1d") return iso.slice(0, 10);
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso.slice(0, 10);
+    function pad(n) { return String(n).padStart(2, "0"); }
+    return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()) + " " + pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + " UTC";
+  }
+
+  function swingPointForBar(bar) {
+    if (!lastIndicatorsDto || !Array.isArray(lastIndicatorsDto.swing_points)) return null;
+    var key = barDateKey(bar);
+    if (!key) return null;
+    for (var i = 0; i < lastIndicatorsDto.swing_points.length; i += 1) {
+      var p = lastIndicatorsDto.swing_points[i];
+      if (p && p.date === key) return p;
+    }
+    return null;
   }
 
   function handleChartHover(evt) {
@@ -862,6 +923,7 @@
     var box = overlayToggles[key];
     if (box) box.addEventListener("change", refreshOverlaysOnly);
   });
+  if (toggleSwings) toggleSwings.addEventListener("change", refreshOverlaysOnly);
   if (navIndicators) navIndicators.addEventListener("click", function () { syncNavActive(navIndicators); });
   if (navLiquidez) navLiquidez.addEventListener("click", function () { syncNavActive(navLiquidez); });
   if (navEstructura) navEstructura.addEventListener("click", function () { syncNavActive(navEstructura); });

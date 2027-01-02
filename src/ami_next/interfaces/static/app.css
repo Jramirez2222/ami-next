@@ -53,6 +53,10 @@ body { background: radial-gradient(1200px 500px at 80% -10%, #13283d 0%, transpa
 .panel-head { padding: 14px 16px 0; }
 .panel-head.row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .panel-head h2 { margin: 0; font-size: 15px; font-weight: 750; }
+
+.panel-block { padding: 14px 16px 0; }
+.panel-block:last-child { padding-bottom: 16px; }
+.panel-block-head h3 { margin: 0; font-size: 13px; font-weight: 700; color: #d7e4f1; }
 .panel-sub { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 
 .source-tabs { display: flex; gap: 8px; }

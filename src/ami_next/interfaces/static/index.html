@@ -174,7 +174,13 @@
                   <span class="legend-swatch" style="background-color: #38bdf8"></span>
                   <span>SMA 20</span>
                 </label>
+                <label class="overlay-toggle">
+                  <input type="checkbox" id="toggle-swings" checked>
+                  <span class="legend-swatch" style="background-color: #f59e0b"></span>
+                  <span>Puntos de estructura</span>
+                </label>
               </div>
+              <p id="swing-chart-note" class="panel-sub muted" style="margin: 0.35rem 0 0;">Cada punto se confirma 5 velas después. No es señal de compra o venta.</p>
               <div id="overlay-status" class="overlay-status"></div>
               <div class="chart-scroll">
                 <svg id="price-chart" class="chart-svg" viewBox="0 0 1200 380" preserveAspectRatio="none" role="img" aria-label="Grafico de velas"></svg>
