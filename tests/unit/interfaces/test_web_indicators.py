@@ -259,6 +259,70 @@ def test_js_es_consumidor_puro_del_dto_sin_formulas_de_indicadores() -> None:
     assert "dto.available" in js and "dto.series" in js
 
 
+def test_http_report_csv_incluye_fakeout() -> None:
+    # Respuesta HTTP /api/report incluye un evento fakeout (DET-14).
+    # 25 barras: swings HIGH en i=5 (100) e i=15 (100.05), resto high=60, low=10, close=50.
+    # Nivel equal HIGH ref=100 confirmado en idx 20. Barra 21: high=101 (>100.1), close=50 (<=100.1) => fakeout up.
+    lines = ["open_time_utc,open,high,low,close,volume"]
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    for i in range(25):
+        day = (start + timedelta(days=i)).date().isoformat()
+        if i == 5:
+            high = 100.0
+        elif i == 15:
+            high = 100.05
+        else:
+            high = 60.0
+        low = 10.0
+        close = 50.0
+        if i == 21:
+            high = 101.0
+            close = 50.0
+        lines.append(f"{day},15,{high},{low},{close},100")
+    csv_text = "\n".join(lines) + "\n"
+
+    body = {
+        "source": "csv",
+        "csv_text": csv_text,
+        "symbol": "BTCUSDT",
+        "currency": "USD",
+        "bars": 25,
+        "min_bars": 1,
+        "stale_after_days": 5000,
+    }
+    server = create_server(host="127.0.0.1", port=0, clock=_FixedClock(datetime(2024, 2, 1, tzinfo=timezone.utc)))
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = HTTPConnection("127.0.0.1", port, timeout=10)
+        raw = json.dumps(body).encode("utf-8")
+        conn.request("POST", "/api/report", body=raw, headers={"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"})
+        resp = conn.getresponse()
+        payload = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert resp.status == 200
+    assert payload["ok"] is True
+    ind = payload["indicators"]
+    assert ind["available"] is True
+    assert len(ind["fakeouts"]) >= 1
+    fo = ind["fakeouts"][0]
+    assert fo["level_type"] == "HIGH"
+    assert fo["direction"] == "up"
+    assert fo["ref_price"] == "100.0"
+    assert fo["date"] == "2024-01-22"
+    assert fo["wick_extreme"] == "101.0"
+    assert fo["close"] == "50.0"
+    assert fo["status"] == "confirmed"
+    assert fo["invalidated_date"] is None
+    assert "confirmed_date" not in fo
+
+
 def test_http_report_binance_fake_incluye_swing_points(monkeypatch) -> None:
     # Respuesta HTTP (proveedor falso binance) incluye swing_points no vacios.
     from ami_next.application.ports.market_data_provider import ProviderBar, ProviderBatch

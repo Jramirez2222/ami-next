@@ -479,3 +479,121 @@ def _equal_highs_lows(
 
 
 # End of Equal Highs / Equal Lows (DET-06 / DET-07)
+
+
+# --- Fakeouts / Falsas rupturas (DET-14) --------------------------------------
+
+
+def _fakeout_events(
+    equal_levels: Sequence[dict[str, object]],
+    highs: Sequence[Decimal],
+    lows: Sequence[Decimal],
+    closes: Sequence[Decimal],
+    tol: Decimal = Decimal("0.001"),
+) -> tuple[dict[str, object], ...]:
+    """Detecta falsas rupturas (DET-14) sobre niveles confirmados de DET-06/07.
+
+    Reglas (autorizadas por propietario, 2027-01-01 (D-028)):
+    - Solo se evalúan velas con j > confirmed_idx del nivel.
+    - Entrada: niveles DET-06/07 confirmados, velas cerradas (OHLC).
+    - Fakeout alcista sobre HIGH: high_j > upper y close_j <= upper (upper = ref*(1+tol)).
+    - Fakeout bajista sobre LOW:  low_j < lower y close_j >= lower (lower = ref*(1-tol)).
+    - Confirmación: cierre de la vela j.
+    - Invalidación: un cierre fuera de la banda, en la misma dirección, en las 3 velas
+      siguientes (j+1 a j+3). Después ya no cambia.
+    - No se emite otra falsa ruptura del mismo nivel entre j+1 y j+3.
+    - No se emite sobre nivel ya roto (broken_idx <= j).
+    - Empates en borde: mecha usa comparación estricta (> upper / < lower); cierre usa
+      inclusión (<= upper / >= lower), por lo que igualdad en borde no cuenta como ruptura.
+    """
+    if not isinstance(tol, Decimal) or not tol.is_finite() or tol < _ZERO:
+        raise ValidationError("tol: se exige Decimal finito >= 0")
+    hvals = _validate_closes(highs)
+    lvals = _validate_closes(lows)
+    cvals = _validate_closes(closes)
+    n = len(cvals)
+    if not (len(hvals) == n and len(lvals) == n):
+        raise ValidationError("highs/lows/closes: deben tener la misma longitud")
+    if n == 0:
+        return ()
+
+    out: list[dict[str, object]] = []
+    for level in equal_levels:
+        kind = level.get("type")
+        ref = level.get("ref_price")
+        confirmed_idx = level.get("confirmed_idx")
+        broken_idx = level.get("broken_idx")
+        status = level.get("status")
+        if kind not in ("HIGH", "LOW"):
+            continue
+        if not isinstance(ref, Decimal) or not ref.is_finite():
+            continue
+        if not isinstance(confirmed_idx, int):
+            continue
+        # Solo niveles confirmados.
+        if confirmed_idx < 0 or confirmed_idx >= n:
+            continue
+        upper = ref * (_ONE + tol)
+        lower = ref * (_ONE - tol)
+        j = confirmed_idx + 1
+        while j < n:
+            # nivel ya roto en o antes de j
+            if isinstance(broken_idx, int) and broken_idx <= j:
+                break
+            if status == "broken" and isinstance(broken_idx, int) and broken_idx <= j:
+                break
+
+            is_fakeout = False
+            direction = ""
+            wick_extreme: Decimal | None = None
+            if kind == "HIGH":
+                # ruptura alcista fallida: mecha arriba de upper, cierre vuelve <= upper
+                if hvals[j] > upper and cvals[j] <= upper:
+                    is_fakeout = True
+                    direction = "up"
+                    wick_extreme = hvals[j]
+            else:
+                # ruptura bajista fallida: mecha abajo de lower, cierre vuelve >= lower
+                if lvals[j] < lower and cvals[j] >= lower:
+                    is_fakeout = True
+                    direction = "down"
+                    wick_extreme = lvals[j]
+
+            if not is_fakeout:
+                j += 1
+                continue
+
+            invalidated_idx: int | None = None
+            # invalidación solo en j+1..j+3
+            for k in range(j + 1, min(j + 4, n)):
+                if isinstance(broken_idx, int) and broken_idx <= k:
+                    break
+                if kind == "HIGH":
+                    if cvals[k] > upper:
+                        invalidated_idx = k
+                        break
+                else:
+                    if cvals[k] < lower:
+                        invalidated_idx = k
+                        break
+
+            out.append(
+                {
+                    "level_type": kind,
+                    "ref_price": ref,
+                    "level_confirmed_idx": confirmed_idx,
+                    "idx": j,
+                    "direction": direction,
+                    "wick_extreme": wick_extreme,
+                    "close": cvals[j],
+                    "status": "invalidated" if invalidated_idx is not None else "confirmed",
+                    "invalidated_idx": invalidated_idx,
+                }
+            )
+            # no emitir otra falsa ruptura del mismo nivel entre j+1 y j+3
+            j = j + 4
+
+    return tuple(out)
+
+
+# End of Fakeouts / Falsas rupturas (DET-14)

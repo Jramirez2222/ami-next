@@ -17,6 +17,7 @@ from ami_next.domain.indicators import (
     IndicatorValue,
     compute_auxiliary_indicators,
     _equal_highs_lows,
+    _fakeout_events,
     _swing_high_low,
 )
 from ami_next.domain.models.snapshot import MarketSnapshot
@@ -162,6 +163,7 @@ def build_indicators_payload(
     # Solo se calcula cuando hay suficientes velas cerradas (minimo 11: 5 anteriores + el punto + 5 posteriores)
     swing_points: tuple[dict[str, str], ...] = ()
     equal_levels: tuple[dict[str, object], ...] = ()
+    fakeouts: tuple[dict[str, object], ...] = ()
     if has_snapshot and snapshot is not None and len(snapshot.bars) >= 11:
         closes_list = tuple(bar.close for bar in snapshot.bars)
         highs_list = tuple(bar.high for bar in snapshot.bars)
@@ -199,6 +201,28 @@ def build_indicators_payload(
                 ),
             }
             for lvl in equal_domain
+        )
+        # --- Fakeouts / Falsas rupturas (DET-14) ---
+        fakeout_domain = _fakeout_events(equal_domain, highs_list, lows_list, closes_list)
+        fakeouts = tuple(
+            {
+                "level_type": fo["level_type"],
+                "ref_price": format(fo["ref_price"], "f"),  # type: ignore[arg-type]
+                "level_confirmed_date": _swing_date_text(
+                    snapshot.bars[int(fo["level_confirmed_idx"])], eff_interval  # type: ignore[arg-type]
+                ),
+                "date": _swing_date_text(snapshot.bars[int(fo["idx"])], eff_interval),  # type: ignore[arg-type]
+                "direction": fo["direction"],
+                "wick_extreme": format(fo["wick_extreme"], "f"),  # type: ignore[arg-type]
+                "close": format(fo["close"], "f"),  # type: ignore[arg-type]
+                "status": fo["status"],
+                "invalidated_date": (
+                    _swing_date_text(snapshot.bars[int(fo["invalidated_idx"])], eff_interval)  # type: ignore[arg-type]
+                    if fo["invalidated_idx"] is not None
+                    else None
+                ),
+            }
+            for fo in fakeout_domain
         )
 
     result = compute_auxiliary_indicators(
@@ -259,6 +283,7 @@ def build_indicators_payload(
         "periods_per_year": ppy,
         "swing_points": swing_points,
         "equal_levels": equal_levels,
+        "fakeouts": fakeouts,
         "precision": "decimal",
         "unavailable_label": UNAVAILABLE_TEXT,
         "cards": cards,

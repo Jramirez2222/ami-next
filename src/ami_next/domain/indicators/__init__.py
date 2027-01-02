@@ -17,6 +17,7 @@ from ami_next.domain.indicators.technical import (
     volatility_20d,
     _swing_high_low,
     _equal_highs_lows,
+    _fakeout_events,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "volatility_20d",
     "_swing_high_low",
     "_equal_highs_lows",
+    "_fakeout_events",
 ]

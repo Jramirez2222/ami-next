@@ -16,6 +16,7 @@ import pytest
 from ami_next.domain.errors import ValidationError
 from ami_next.domain.indicators import (
     _equal_highs_lows,
+    _fakeout_events,
     _swing_high_low,
     compute_auxiliary_indicators,
     ema,
@@ -1041,3 +1042,166 @@ def test_equal_levels_dto_estructura_y_json_serializable() -> None:
     parsed = json.loads(serialized)
     assert parsed["equal_levels"][0]["ref_price"] == "100"
     assert parsed["equal_levels"][0]["status"] == "active"
+
+
+# --- DET-14: Fakeouts / Falsas rupturas --------------------------------------
+
+
+def test_fakeout_ambas_direcciones() -> None:
+    """Fakeout alcista sobre HIGH y bajista sobre LOW."""
+    highs_lvl = [{"type": "HIGH", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    highs = [D("50")] * 10
+    lows = [D("10")] * 10
+    closes = [D("50")] * 10
+    highs[6] = D("101")   # > 100.1
+    closes[6] = D("100")  # <= 100.1 => fakeout up
+    r = _fakeout_events(highs_lvl, highs, lows, closes)
+    assert len(r) == 1
+    assert r[0]["level_type"] == "HIGH"
+    assert r[0]["direction"] == "up"
+    assert r[0]["idx"] == 6
+    assert r[0]["wick_extreme"] == D("101")
+    assert r[0]["close"] == D("100")
+    assert r[0]["status"] == "confirmed"
+    assert r[0]["invalidated_idx"] is None
+
+    lows_lvl = [{"type": "LOW", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    highs2 = [D("150")] * 10
+    lows2 = [D("110")] * 10
+    closes2 = [D("120")] * 10
+    lows2[6] = D("99.8")   # < 99.9
+    closes2[6] = D("100")  # >= 99.9 => fakeout down
+    r2 = _fakeout_events(lows_lvl, highs2, lows2, closes2)
+    assert len(r2) == 1
+    assert r2[0]["level_type"] == "LOW"
+    assert r2[0]["direction"] == "down"
+    assert r2[0]["idx"] == 6
+    assert r2[0]["wick_extreme"] == D("99.8")
+    assert r2[0]["close"] == D("100")
+    assert r2[0]["status"] == "confirmed"
+
+
+def test_fakeout_igualdad_en_bordes() -> None:
+    """Empates en borde: mecha estricta, cierre inclusivo."""
+    level = [{"type": "HIGH", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    # high == upper (100.1) NO es > 100.1 => no fakeout
+    highs = [D("50")] * 10
+    lows = [D("10")] * 10
+    closes = [D("50")] * 10
+    highs[6] = D("100.1")
+    closes[6] = D("100")
+    assert _fakeout_events(level, highs, lows, closes) == ()
+
+    # high > upper pero close == upper (100.1) => SI es fakeout (cierre inclusivo)
+    highs2 = [D("50")] * 10
+    closes2 = [D("50")] * 10
+    highs2[6] = D("100.2")
+    closes2[6] = D("100.1")
+    r = _fakeout_events(level, highs2, lows, closes2)
+    assert len(r) == 1
+    assert r[0]["close"] == D("100.1")
+
+    # LOW: low == lower (99.9) NO es < 99.9
+    level_low = [{"type": "LOW", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    highs3 = [D("150")] * 10
+    lows3 = [D("110")] * 10
+    closes3 = [D("120")] * 10
+    lows3[6] = D("99.9")
+    closes3[6] = D("100")
+    assert _fakeout_events(level_low, highs3, lows3, closes3) == ()
+
+    # LOW: low < lower y close == lower => SI
+    lows4 = [D("110")] * 10
+    closes4 = [D("120")] * 10
+    lows4[6] = D("99.8")
+    closes4[6] = D("99.9")
+    r2 = _fakeout_events(level_low, highs3, lows4, closes4)
+    assert len(r2) == 1
+    assert r2[0]["close"] == D("99.9")
+
+
+def test_fakeout_vela_confirmacion_excluida() -> None:
+    """No se evalua la vela j == confirmed_idx."""
+    level = [{"type": "HIGH", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    highs = [D("50")] * 10
+    lows = [D("10")] * 10
+    closes = [D("50")] * 10
+    highs[5] = D("101")   # seria fakeout, pero es la vela de confirmacion
+    closes[5] = D("100")
+    assert _fakeout_events(level, highs, lows, closes) == ()
+
+
+def test_fakeout_invalidacion_en_j3_y_no_en_j4() -> None:
+    """Invalida en j+3; no invalida en j+4."""
+    level = [{"type": "HIGH", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    # invalidacion en j+3 (j=6 => j+3=9)
+    highs = [D("50")] * 12
+    lows = [D("10")] * 12
+    closes = [D("50")] * 12
+    highs[6] = D("101"); closes[6] = D("100")  # fakeout en j=6
+    closes[9] = D("100.2")  # > 100.1 en j+3 => invalida
+    r = _fakeout_events(level, highs, lows, closes)
+    assert len(r) == 1
+    assert r[0]["status"] == "invalidated"
+    assert r[0]["invalidated_idx"] == 9
+
+    # sin invalidacion en j+4
+    highs2 = [D("50")] * 12
+    lows2 = [D("10")] * 12
+    closes2 = [D("50")] * 12
+    highs2[6] = D("101"); closes2[6] = D("100")
+    closes2[10] = D("100.2")  # j+4, fuera de ventana
+    r2 = _fakeout_events(level, highs2, lows2, closes2)
+    assert len(r2) == 1
+    assert r2[0]["status"] == "confirmed"
+    assert r2[0]["invalidated_idx"] is None
+
+
+def test_fakeout_repeticion_suprimida() -> None:
+    """No emite otra falsa ruptura del mismo nivel entre j+1 y j+3."""
+    level = [{"type": "HIGH", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    highs = [D("50")] * 12
+    lows = [D("10")] * 12
+    closes = [D("50")] * 12
+    highs[6] = D("101"); closes[6] = D("100")  # fakeout en j=6
+    highs[8] = D("102"); closes[8] = D("100")  # otro fakeout en j+2, debe suprimirse
+    r = _fakeout_events(level, highs, lows, closes)
+    assert len(r) == 1
+    assert r[0]["idx"] == 6
+
+
+def test_fakeout_nivel_ya_roto() -> None:
+    """No emite fakeout sobre nivel ya roto."""
+    level = [{"type": "HIGH", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "broken", "broken_idx": 6}]
+    highs = [D("50")] * 10
+    lows = [D("10")] * 10
+    closes = [D("50")] * 10
+    highs[7] = D("101"); closes[7] = D("100")
+    assert _fakeout_events(level, highs, lows, closes) == ()
+
+
+def test_fakeout_anti_lookahead() -> None:
+    """Velas futuras pueden invalidar, no borrar ni adelantar el evento."""
+    level = [{"type": "HIGH", "ref_price": D("100"), "ref_idx": 1, "swing_indices": (1, 5), "confirmed_idx": 5, "status": "active", "broken_idx": None}]
+    highs = [D("50")] * 8
+    lows = [D("10")] * 8
+    closes = [D("50")] * 8
+    highs[6] = D("101"); closes[6] = D("100")  # fakeout en j=6
+    r1 = _fakeout_events(level, highs, lows, closes)
+    assert len(r1) == 1
+    assert r1[0]["status"] == "confirmed"
+    assert r1[0]["idx"] == 6
+
+    # agregar velas futuras: invalidacion en j+2
+    highs2 = [D("50")] * 12
+    lows2 = [D("10")] * 12
+    closes2 = [D("50")] * 12
+    highs2[6] = D("101"); closes2[6] = D("100")
+    closes2[8] = D("100.2")  # invalida en j+2
+    r2 = _fakeout_events(level, highs2, lows2, closes2)
+    assert len(r2) == 1
+    assert r2[0]["idx"] == 6
+    assert r2[0]["status"] == "invalidated"
+    assert r2[0]["invalidated_idx"] == 8
+    assert r2[0]["wick_extreme"] == D("101")
+    assert r2[0]["close"] == D("100")

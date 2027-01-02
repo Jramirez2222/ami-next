@@ -583,6 +583,12 @@
     if (typeof window.updateEqualLevels === "function") {
       window.updateEqualLevels(equalLevels);
     }
+    var fakeouts = lastIndicatorsDto && Array.isArray(lastIndicatorsDto.fakeouts)
+      ? lastIndicatorsDto.fakeouts
+      : [];
+    if (typeof window.updateFakeouts === "function") {
+      window.updateFakeouts(fakeouts);
+    }
     renderIndicatorCards(lastIndicatorsDto);
 
     if (indicatorsMeta) {
@@ -920,10 +926,41 @@
     }
   };
 
+  window.updateFakeouts = function (fakeouts) {
+    var list = document.getElementById("fakeouts-list");
+    var empty = document.getElementById("fakeouts-empty");
+    var text = document.getElementById("fakeouts-text");
+    if (!list || !empty || !text) return;
+    list.innerHTML = "";
+    var items = Array.isArray(fakeouts) ? fakeouts : [];
+    text.style.display = "block";
+    if (items.length === 0) {
+      empty.style.display = "block";
+      list.style.display = "none";
+    } else {
+      empty.style.display = "none";
+      list.style.display = "block";
+      items.forEach(function (fo) {
+        var li = document.createElement("li");
+        var dir = fo.direction === "up" ? "alcista" : "bajista";
+        var level = fo.level_type === "HIGH" ? "máximo" : "mínimo";
+        var msg = fo.date + " · Falsa ruptura " + dir + " sobre " + level + " " + fo.ref_price
+          + " (ref.) · mecha " + fo.wick_extreme + ", cierre " + fo.close
+          + " · estado: " + (fo.status === "invalidated" ? "invalidada" : "confirmada");
+        if (fo.status === "invalidated" && fo.invalidated_date) {
+          msg += " · invalidada " + fo.invalidated_date;
+        }
+        li.textContent = msg;
+        list.appendChild(li);
+      });
+    }
+  };
+
   renderLimitations([]);
   showChartEmpty("Sin grafico", "Ejecuta un analisis para generar un snapshot.");
   renderIndicators(null, "");
   window.updateSwingPoints([]);
   window.updateEqualLevels([]);
+  window.updateFakeouts([]);
   setSource("binance");
 })();
