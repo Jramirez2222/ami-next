@@ -51,6 +51,7 @@
   var navLiquidez = document.getElementById("nav-liquidez");
   var navEstructura = document.getElementById("nav-estructura");
 
+  var toggleSwings = document.getElementById("toggle-swings");
   var overlayToggles = {
     ema20: document.getElementById("toggle-ema20"),
     ema50: document.getElementById("toggle-ema50"),
