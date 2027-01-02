@@ -48,6 +48,8 @@
   var macdChart = document.getElementById("macd-chart");
   var navIndicators = document.getElementById("nav-indicators");
   var navAnalisis = document.getElementById("nav-analisis");
+  var navLiquidez = document.getElementById("nav-liquidez");
+  var navEstructura = document.getElementById("nav-estructura");
 
   var overlayToggles = {
     ema20: document.getElementById("toggle-ema20"),
@@ -835,7 +837,7 @@
   }
 
   function syncNavActive(activeNav) {
-    [navAnalisis, navIndicators].forEach(function (item) {
+    [navAnalisis, navIndicators, navLiquidez, navEstructura].forEach(function (item) {
       if (!item) return;
       var isActive = item === activeNav;
       item.classList.toggle("active", isActive);
@@ -861,9 +863,14 @@
     if (box) box.addEventListener("change", refreshOverlaysOnly);
   });
   if (navIndicators) navIndicators.addEventListener("click", function () { syncNavActive(navIndicators); });
+  if (navLiquidez) navLiquidez.addEventListener("click", function () { syncNavActive(navLiquidez); });
+  if (navEstructura) navEstructura.addEventListener("click", function () { syncNavActive(navEstructura); });
   if (navAnalisis) navAnalisis.addEventListener("click", function () { syncNavActive(navAnalisis); });
   window.addEventListener("hashchange", function () {
-    syncNavActive(window.location.hash === "#indicadores" ? navIndicators : navAnalisis);
+    if (window.location.hash === "#indicadores") syncNavActive(navIndicators);
+    else if (window.location.hash === "#liquidez") syncNavActive(navLiquidez);
+    else if (window.location.hash === "#estructura") syncNavActive(navEstructura);
+    else syncNavActive(navAnalisis);
   });
 
   renderStatus("Sin datos");
@@ -909,6 +916,11 @@
     if (levels.length === 0) {
       empty.style.display = "block";
       list.style.display = "none";
+      if (!lastIndicatorsDto || !lastIndicatorsDto.available) {
+        empty.textContent = "No hay datos todavía. Ejecuta un análisis para cargar velas cerradas.";
+      } else {
+        empty.textContent = "No se encontraron máximos/mínimos iguales en las velas cerradas disponibles.";
+      }
     } else {
       empty.style.display = "none";
       list.style.display = "block";
@@ -937,6 +949,11 @@
     if (items.length === 0) {
       empty.style.display = "block";
       list.style.display = "none";
+      if (!lastIndicatorsDto || !lastIndicatorsDto.available) {
+        empty.textContent = "No hay datos todavía. Ejecuta un análisis para cargar velas cerradas.";
+      } else {
+        empty.textContent = "No se encontraron falsas rupturas en las velas cerradas disponibles.";
+      }
     } else {
       empty.style.display = "none";
       list.style.display = "block";
